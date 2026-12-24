@@ -2,7 +2,7 @@ import { DETAIL_ID, inside, relative, sameDirection, union } from './details';
 import { boxesFor, lineAt, readPassages } from './passages';
 import { SHEET_NUMBER, SHEET_PATTERN, SheetIndex, sheetKey, shapeOf } from './sheets';
 import { sliceRun } from './text';
-import type { Box, CalloutKind, DetailTitle, PageMarks, TextRun } from './types';
+import type { Box, CalloutKind, Circle, DetailTitle, PageMarks, TextRun } from './types';
 
 export interface RawCallout {
   page: number;
@@ -25,6 +25,8 @@ const DETAIL = String.raw`(?:details?|dets?\.?|dtls?\.?|sections?|sects?\.?|elev
 const DETAIL_ON_SHEET = new RegExp(String.raw`\b(${DETAIL})\s+(${ID}(?:${AND}${ID})*)\s*(?:(?:,|on|of|at|in|\/)\s*(?:the\s+)?(?:${SHEET}\s*)?|${SHEET}\s*)(${NUM})(?![\w/])`, 'gi');
 /** "4/D1", "Details 1 & 2/S-501", and "2/-" for a detail on the same sheet. */
 const SLASHED = new RegExp(String.raw`(?<![\w/.\-])()(${ID}(?:${AND}${ID})*)\s?/\s?(${NUM}(?![\w/])|[-–—](?![\w-]))`, 'g');
+/** "A-213/5", the other way round. Only for sheets that are in the set, because plain fractions look alike. */
+const REVERSED = new RegExp(String.raw`(?<![\w/.\-])(${NUM})\s?/\s?(${ID})(?![\w/"'])`, 'g');
 /** "See Sheet S3", "Sheets D1 - D6", "Sheet D3 and/or Sheet D3.1". */
 const SHEETS = new RegExp(String.raw`\b${SHEET}\s+(${NUM}(?:${AND}(?:${SHEET}\s+)?${NUM})*)(?![\w/])`, 'gi');
 
@@ -61,6 +63,12 @@ export function readWritten(page: PageMarks, index: SheetIndex): RawCallout[] {
           });
         });
       }
+    }
+    for (const m of p.text.matchAll(REVERSED)) {
+      const end = m.index + m[0].length;
+      if (!free(m.index, end) || index.pageOf(m[1]!) === undefined || shapeOf(m[2]!) === shapeOf(sheetKey(m[1]!))) continue;
+      used.push([m.index, end]);
+      out.push({ page: page.page, kind: 'text', detail: m[2]!, sheet: m[1]!, printed: lineAt(p, m.index, end), boxes: boxesFor(p, m.index, end) });
     }
     for (const m of p.text.matchAll(SHEETS)) {
       const listAt = m.index + m[0].length - m[1]!.length;
@@ -103,10 +111,18 @@ export function readBubbles(page: PageMarks, index: SheetIndex, titles: DetailTi
   for (const c of page.circles) {
     if (c.r < 6 || c.r > 48 || seen.some((s) => Math.hypot(s.cx - c.cx, s.cy - c.cy) < 3)) continue;
     const runs = inside(c, page.runs);
-    if (runs.length < 2 || runs.length > 6) continue;
+    if (runs.length < 1 || runs.length > 6) continue;
     const cells = runs.flatMap((r) => sheetCells(r, index));
     if (cells.length === 0) continue;
     const first = cells[0]!;
+    if (runs.length === 1 && cells.length === 1) {
+      const pointers = outside(c, first, page.runs);
+      if (pointers.length > 0) seen.push(c);
+      for (const id of pointers) {
+        out.push({ page: page.page, kind: 'bubble', detail: id.str, sheet: first.str, printed: `${id.str} beside ${first.str}`, boxes: [id.box] });
+      }
+      continue;
+    }
     const row = cells
       .filter((x) => sameDirection(first, x) && Math.abs(relative(first, x).up) < first.size * 0.6)
       .sort((a, b) => relative(first, a).along - relative(first, b).along);
@@ -129,6 +145,18 @@ export function readBubbles(page: PageMarks, index: SheetIndex, titles: DetailTi
     });
   }
   return out;
+}
+
+/** Elevation marks print the sheet inside the circle and a detail number at each pointer around it. */
+function outside(c: Circle, sheet: TextRun, runs: TextRun[]): TextRun[] {
+  return runs.filter((r) => {
+    if (!DETAIL_ID.test(r.str) || !sameDirection(sheet, r) || r.size < sheet.size * 0.8 || r.size > sheet.size * 2) return false;
+    const { along, up } = relative(sheet, { cx: r.cx, cy: r.cy });
+    const middle = relative(sheet, c);
+    const dx = Math.abs(along - middle.along), dy = Math.abs(up - middle.up);
+    const far = Math.max(dx - r.len / 2, dy - r.size / 2);
+    return far > c.r * 0.95 && far < c.r * 1.9 && Math.min(dx, dy) < c.r * 0.45;
+  });
 }
 
 function touches(a: Box, b: Box): boolean {

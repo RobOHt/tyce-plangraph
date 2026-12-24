@@ -9,6 +9,11 @@ export function median(values: number[]): number {
   return s[Math.floor(s.length / 2)]!;
 }
 
+/** The usual size of the lettering in notes. */
+export function bodySize(pages: PageMarks[]): number {
+  return median(pages.flatMap((p) => p.runs.filter((r) => r.str.length > 3).map((r) => r.size)));
+}
+
 export function union(a: Box, b: Box): Box {
   const x = Math.min(a.x, b.x);
   const y = Math.min(a.y, b.y);
@@ -44,8 +49,9 @@ function looksLikeName(s: string): boolean {
  * A drawing's title is a marker with a number or letter, and beside it a name set in capitals. With a
  * circle around the number the name may be any size. Without one it has to be larger than the notes.
  */
-export function readTitles(page: PageMarks): DetailTitle[] {
-  const body = median(page.runs.filter((r) => r.str.length > 3).map((r) => r.size));
+export function readTitles(page: PageMarks, setBody = Infinity): DetailTitle[] {
+  // A sheet with few notes has mostly large type on it, so the set's usual note size is the ceiling.
+  const body = Math.min(setBody, bodySize([page]));
   const names = page.runs.filter((r) => looksLikeName(r.str) && r.size >= body * 0.98);
   const out: DetailTitle[] = [];
   for (const m of page.runs) {

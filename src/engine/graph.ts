@@ -1,12 +1,13 @@
 import { readBubbles, readWritten, type RawCallout } from './callouts';
-import { readTitles } from './details';
+import { bodySize, readTitles } from './details';
 import { readSheets, SheetIndex } from './sheets';
 import type { Box, Callout, DetailTitle, PageMarks, PlanGraph } from './types';
 
 export function buildGraph(pages: PageMarks[]): PlanGraph {
   const sheets = readSheets(pages);
   const index = new SheetIndex(sheets);
-  const titles = pages.flatMap(readTitles);
+  const body = bodySize(pages);
+  const titles = pages.flatMap((p) => readTitles(p, body));
   const titlesByPage = new Map<number, DetailTitle[]>();
   for (const t of titles) titlesByPage.set(t.page, [...(titlesByPage.get(t.page) ?? []), t]);
   const pageByNumber = new Map(pages.map((p) => [p.page, p]));
