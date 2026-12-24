@@ -1,4 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { verdict } from '../engine/explain';
 import type { Box, Callout } from '../engine/types';
 import { drawRegion } from './render';
 import type { LoadedSet } from './set';
@@ -278,7 +279,7 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer({ set, pag
               key={`${c.id}-${i}`}
               type="button"
               tabIndex={i === 0 ? 0 : -1}
-              className={`ref ${c.status === 'found' ? '' : 'dead'} ${c.kind === 'bubble' ? 'round' : ''} ${active === c.id ? 'active' : ''}`}
+              className={`ref ${verdict(set.graph, c)} ${c.kind === 'bubble' ? 'round' : ''} ${active === c.id ? 'active' : ''}`}
               style={{ left: b.x, top: b.y, width: b.w, height: b.h }}
               aria-label={label(c)}
               data-ref={c.id}

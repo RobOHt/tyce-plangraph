@@ -11,8 +11,17 @@ export function sheetName(graph: PlanGraph, page: number): string {
 
 const byId = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true });
 
+export type Verdict = 'found' | 'dead' | 'unsure';
+
+/** A missing sheet is only certain when every drawing in the file has a number that could be read. */
+export function verdict(graph: PlanGraph, c: Callout): Verdict {
+  if (c.status === 'found') return 'found';
+  return c.status === 'no-sheet' && graph.unread > 0 ? 'unsure' : 'dead';
+}
+
 /** Plain words for why a reference leads nowhere. */
 export function whyNot(graph: PlanGraph, c: Callout): string {
+  if (verdict(graph, c) === 'unsure') return `Sheet ${c.sheet} was not found, but ${graph.unread === 1 ? 'one drawing' : `${graph.unread} drawings`} in this file have no number that can be read.`.replace('one drawing in this file have', 'one drawing in this file has');
   if (c.status === 'no-sheet') return `There is no sheet ${c.sheet} in this set.`;
   if (c.status === 'found' || !c.target) return '';
   const name = sheetName(graph, c.target.page);
@@ -25,6 +34,8 @@ export function whyNot(graph: PlanGraph, c: Callout): string {
 export interface DeadGroup {
   key: string;
   details: string[];
+  /** A marker on the drawing, as opposed to words in a note. */
+  marker: boolean;
   sheet: string;
   printed: string;
   why: string;
@@ -34,14 +45,14 @@ export interface DeadGroup {
 }
 
 /** The same note is often printed on several sheets, so those are shown as one item. */
-export function deadGroups(graph: PlanGraph): DeadGroup[] {
+export function deadGroups(graph: PlanGraph, want: Verdict = 'dead'): DeadGroup[] {
   const groups = new Map<string, DeadGroup>();
   for (const c of graph.callouts) {
-    if (c.status === 'found') continue;
+    if (verdict(graph, c) !== want) continue;
     const key = `${c.sheet.toUpperCase()}|${c.printed}`;
     let g = groups.get(key);
     if (!g) {
-      g = { key, details: [], sheet: c.target ? sheetName(graph, c.target.page) : c.sheet, printed: c.printed, why: whyNot(graph, c), places: [], count: 0 };
+      g = { key, details: [], marker: c.kind === 'bubble', sheet: c.target ? sheetName(graph, c.target.page) : c.sheet, printed: c.printed, why: whyNot(graph, c), places: [], count: 0 };
       groups.set(key, g);
     }
     if (c.detail && !g.details.includes(c.detail)) g.details.push(c.detail);

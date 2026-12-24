@@ -16,28 +16,24 @@ export interface Sample {
   graph: string;
   source: string;
   sourceUrl: string;
-  /** Page to open first. */
-  start: number;
 }
 
 export const SAMPLES: Sample[] = [
   {
     id: 'fema-garage',
-    name: 'FEMA garage retrofit plans',
+    name: 'FEMA garage retrofit',
     pdf: 'sets/fema-p-1100-2b.pdf',
     graph: 'sets/fema-p-1100-2b.json',
     source: 'FEMA P-1100-2B, October 2019',
-    sourceUrl: 'https://www.fema.gov/emergency-managers/risk-management/earthquake',
-    start: 14,
+    sourceUrl: 'https://www.fema.gov/sites/default/files/2020-08/fema_seismic-retrofit-family-dwellings-garage_p-1100-2b.pdf',
   },
   {
-    id: 'fema-crawlspace',
-    name: 'FEMA crawlspace retrofit plans',
-    pdf: 'sets/fema-p-1100-2a.pdf',
-    graph: 'sets/fema-p-1100-2a.json',
-    source: 'FEMA P-1100-2A, October 2019',
-    sourceUrl: 'https://www.fema.gov/emergency-managers/risk-management/earthquake',
-    start: 28,
+    id: 'living-light',
+    name: 'Living Light house',
+    pdf: 'sets/living-light.pdf',
+    graph: 'sets/living-light.json',
+    source: 'University of Tennessee, U.S. Department of Energy Solar Decathlon 2011',
+    sourceUrl: 'https://web.archive.org/web/20111017194311/http://www.solardecathlon.gov/past/2011/pdfs/tenn_cd.pdf',
   },
 ];
 

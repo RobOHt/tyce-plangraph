@@ -136,11 +136,12 @@ export function readBubbles(page: PageMarks, index: SheetIndex, titles: DetailTi
       const pointers = outside(c, first, page.runs);
       if (pointers.length > 0) seen.push(c);
       for (const id of pointers) {
-        out.push({ page: page.page, kind: 'bubble', detail: id.str, sheet: first.str, printed: `${id.str} beside ${first.str}`, boxes: [id.box] });
+        out.push({ page: page.page, kind: 'bubble', detail: id.str, sheet: first.str, printed: `${id.str} / ${first.str}`, boxes: [id.box] });
       }
       continue;
     }
     const row = cells
+      .filter((x, i) => !cells.slice(i + 1).some((y) => Math.abs(relative(x, y).along) < x.len * 0.4 && Math.abs(relative(x, y).up) < x.size * 0.5))
       .filter((x) => sameDirection(first, x) && Math.abs(relative(first, x).up) < first.size * 0.6)
       .sort((a, b) => relative(first, a).along - relative(first, b).along);
     // When two are printed in the same place the later one covers the earlier, so it is the one to read.
@@ -164,7 +165,7 @@ export function readBubbles(page: PageMarks, index: SheetIndex, titles: DetailTi
       kind: 'bubble',
       detail: top.str,
       sheet: target.str,
-      printed: `${top.str} over ${row.map((x) => x.str).join(' | ')}`,
+      printed: `${top.str} / ${row.map((x) => x.str).join(' | ')}`,
       boxes: [row.reduce((b, x) => union(b, x.box), top.box)],
     });
   }
@@ -179,7 +180,10 @@ function outside(c: Circle, sheet: TextRun, runs: TextRun[]): TextRun[] {
     const middle = relative(sheet, c);
     const dx = Math.abs(along - middle.along), dy = Math.abs(up - middle.up);
     const far = Math.max(dx - r.len / 2, dy - r.size / 2);
-    return far > c.r * 0.95 && far < c.r * 1.9 && Math.min(dx, dy) < c.r * 0.45;
+    if (far < c.r * 0.95 || far > c.r * 1.9 || Math.min(dx, dy) > c.r * 0.45) return false;
+    // The number sits at the tip of a solid pointer. A wall or room tag nearby has none.
+    const at = Math.atan2(r.cy - c.cy, r.cx - c.cx);
+    return (c.pointers ?? []).some((p) => Math.abs(Math.atan2(Math.sin(p - at), Math.cos(p - at))) < 0.6);
   });
 }
 

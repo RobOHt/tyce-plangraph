@@ -28,7 +28,7 @@ export function readSheets(pages: PageMarks[]): Sheet[] {
   );
 
   const near = (a: Candidate, nx: number, ny: number) => Math.abs(a.nx - nx) < 0.035 && Math.abs(a.ny - ny) < 0.035;
-  let best: { nx: number; ny: number; score: number } | null = null;
+  let best: { nx: number; ny: number; score: number; size: number } | null = null;
 
   for (const cands of perPage) {
     for (const c of cands) {
@@ -46,7 +46,7 @@ export function readSheets(pages: PageMarks[]): Sheet[] {
       // Title blocks sit along the right or bottom edge.
       const edge = Math.max(c.nx, c.ny);
       const score = values.size * (relSize / pagesHit) * (edge > 0.8 ? 1 : 0.25) * (values.size / pagesHit);
-      if (!best || score > best.score) best = { nx: c.nx, ny: c.ny, score };
+      if (!best || score > best.score) best = { nx: c.nx, ny: c.ny, score, size: c.run.size };
     }
   }
 
@@ -56,6 +56,14 @@ export function readSheets(pages: PageMarks[]): Sheet[] {
       let top: Candidate | null = null;
       for (const o of perPage[i]!) if (near(o, best.nx, best.ny) && (!top || o.run.size > top.run.size)) top = o;
       if (top) number = top.text;
+      // A cover or an example sheet can carry an odd number in the same spot, such as "01" or "S4ex".
+      else {
+        const spot = best;
+        const odd = p.runs
+          .filter((r) => /^[A-Z\d][A-Z\d.-]{0,6}$/i.test(r.str) && /\d/.test(r.str) && r.size > spot.size * 0.7 && Math.abs(r.cx / p.width - spot.nx) < 0.035 && Math.abs(r.cy / p.height - spot.ny) < 0.035)
+          .sort((a, b) => b.size - a.size)[0];
+        if (odd) number = odd.str;
+      }
     }
     return { page: p.page, number, width: p.width, height: p.height };
   });

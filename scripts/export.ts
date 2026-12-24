@@ -1,10 +1,6 @@
+/** Writes everything found in a set to a file. Usage: npx vite-node scripts/export.ts set.pdf out.json */
 import { writeFileSync } from 'node:fs';
-import { openPdf, pdfjs } from './node-pdf';
-import { readPage } from '../src/engine/read';
-import { buildGraph } from '../src/engine/graph';
+import { pack, readSet } from './read-set';
 const [path, out] = process.argv.slice(2);
-const doc = await openPdf(path!);
-const pages = [];
-for (let i = 1; i <= doc.numPages; i++) pages.push(await readPage(doc, i, pdfjs.OPS as never));
-writeFileSync(out!, JSON.stringify(buildGraph(pages)));
+writeFileSync(out!, pack((await readSet(path!)).graph));
 process.exit(0);

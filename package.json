@@ -4,10 +4,13 @@
   "version": "2.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "assets": "node scripts/assets.mjs",
+    "dev": "npm run assets && vite",
+    "build": "npm run assets && tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "samples": "vite-node scripts/build-samples.ts",
+    "read": "vite-node scripts/graph.ts"
   },
   "dependencies": {
     "pdfjs-dist": "^5.2.133",

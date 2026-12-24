@@ -34,11 +34,27 @@ export function boxAlong(ox: number, oy: number, len: number, size: number, angl
   return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
 }
 
-/** A part of a run, by character position. Good enough for drawing lettering, which is close to monospaced. */
+/** Widths of the printable characters in Helvetica, in thousandths of the type size, from space to "~". */
+const WIDTHS = [
+  278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
+  1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
+  333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+];
+
+export function textWidth(s: string): number {
+  let w = 0;
+  for (const c of s) w += WIDTHS[c.charCodeAt(0) - 32] ?? 556;
+  return w;
+}
+
+/**
+ * A part of a run, by character position. Drawings are lettered in Arial or something close to it, so its
+ * proportions, stretched to the length of the run, put the cut in the right place.
+ */
 export function sliceRun(run: TextRun, from: number, to: number): TextRun {
-  const n = Math.max(1, run.str.length);
-  const start = (from / n) * run.len;
-  const len = ((to - from) / n) * run.len;
+  const all = Math.max(1, textWidth(run.str));
+  const start = (textWidth(run.str.slice(0, from)) / all) * run.len;
+  const len = (textWidth(run.str.slice(from, to)) / all) * run.len;
   const ux = Math.cos(run.angle);
   const uy = Math.sin(run.angle);
   const vx = uy;
@@ -64,7 +80,8 @@ export async function readRuns(page: PDFPageProxy): Promise<TextRun[]> {
   const runs: TextRun[] = [];
   for (const item of content.items) {
     if (!('str' in item)) continue;
-    const str = item.str;
+    // Some programs use a special hyphen, or a space that does not break.
+    const str = item.str.replace(/[\u2010-\u2012\u2212\u00ad]/g, '-').replace(/\u00a0/g, ' ');
     if (!str.trim()) continue;
     const m = multiply(viewport.transform, item.transform as number[]);
     const size = Math.hypot(m[2], m[3]) || Math.hypot(m[0], m[1]);
@@ -88,5 +105,60 @@ export async function readRuns(page: PDFPageProxy): Promise<TextRun[]> {
       box,
     });
   }
-  return runs;
+  return joinRuns(runs);
+}
+
+/**
+ * Some programs place every word, or every letter, on its own. Pieces that follow one another on the
+ * same line, in the same type, are one run.
+ */
+export function joinRuns(runs: TextRun[]): TextRun[] {
+  const at = runs.map((r, i) => {
+    const ux = Math.cos(r.angle), uy = Math.sin(r.angle);
+    return { r, i, across: -r.cx * uy + r.cy * ux, from: r.cx * ux + r.cy * uy - r.len / 2, turn: Math.round((r.angle * 180) / Math.PI) };
+  });
+  at.sort((a, b) => a.turn - b.turn || a.across - b.across || a.from - b.from);
+  const taken = new Set<number>();
+  const out: { run: TextRun; order: number }[] = [];
+  for (let i = 0; i < at.length; i++) {
+    if (taken.has(i)) continue;
+    const first = at[i]!;
+    // Everything on this line, from left to right.
+    const line = [first];
+    for (let j = i + 1; j < at.length; j++) {
+      const b = at[j]!;
+      if (b.turn !== first.turn || b.across - first.across > first.r.size * 0.12) break;
+      if (!taken.has(j) && Math.abs(b.r.size - first.r.size) < first.r.size * 0.06) line.push(b);
+    }
+    line.sort((a, b) => a.from - b.from);
+    const start = line.indexOf(first);
+    let cur = first;
+    let str = first.r.str;
+    let end = first.from + first.r.len;
+    const used = [first];
+    for (let j = start + 1; j < line.length; j++) {
+      const b = line[j]!;
+      const gap = b.from - end;
+      if (gap < -0.15 * first.r.size) continue;
+      if (gap > 0.62 * first.r.size) break;
+      str += (gap > 0.16 * first.r.size ? ' ' : '') + b.r.str;
+      end = b.from + b.r.len;
+      used.push(b);
+      cur = b;
+    }
+    if (used.length === 1) {
+      out.push({ run: first.r, order: first.i });
+      taken.add(i);
+      continue;
+    }
+    for (const u of used) taken.add(at.indexOf(u));
+    const len = end - first.from;
+    const ux = Math.cos(first.r.angle), uy = Math.sin(first.r.angle);
+    const vx = uy, vy = -ux;
+    const ox = first.r.cx - (ux * first.r.len) / 2 - vx * 0.28 * first.r.size, oy = first.r.cy - (uy * first.r.len) / 2 - vy * 0.28 * first.r.size;
+    const box = boxAlong(ox, oy, len, first.r.size, first.r.angle);
+    out.push({ run: { str, cx: box.x + box.w / 2, cy: box.y + box.h / 2, len, size: first.r.size, angle: first.r.angle, box }, order: Math.max(first.i, cur.i) });
+  }
+  // Keep the order of painting, because what is printed later covers what is under it.
+  return out.sort((a, b) => a.order - b.order).map((o) => o.run);
 }

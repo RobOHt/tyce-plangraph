@@ -45,6 +45,21 @@ function looksLikeName(s: string): boolean {
   return letters.replace(/[^A-Z]/g, '').length / letters.length > 0.7;
 }
 
+/** All lines of a name, top to bottom: same type, one line apart, lined up on the left. */
+function wholeName(line: TextRun, runs: TextRun[]): TextRun[] {
+  const starts = (r: TextRun) => relative(line, r).along - r.len / 2 + line.len / 2;
+  const next = (from: TextRun, dir: 1 | -1) =>
+    runs.find((r) => {
+      if (r === from || Math.abs(r.size - line.size) > line.size * 0.04 || !sameDirection(line, r) || Math.abs(starts(r)) > line.size * 0.8) return false;
+      const step = relative(from, r).up * dir;
+      return step > line.size * 0.7 && step < line.size * 1.5;
+    });
+  const out = [line];
+  for (let r = next(line, 1); r && out.length < 4; r = next(r, 1)) out.unshift(r);
+  for (let r = next(line, -1); r && out.length < 4; r = next(r, -1)) out.push(r);
+  return out;
+}
+
 const SCALE = /\bscale\b|\bn\.?t\.?s\b|not to scale|\d\s*"\s*=\s*\d|^\s*1\s*:\s*\d+/i;
 
 /** A scale printed just under or beside a name is what sets a title apart from a note. */
@@ -62,8 +77,11 @@ export function readTitles(page: PageMarks, setBody = Infinity): DetailTitle[] {
   const names = page.runs.filter((r) => looksLikeName(r.str) && r.size >= body * 0.98);
   const out: DetailTitle[] = [];
   for (const m of page.runs) {
-    if (!DETAIL_ID.test(m.str) || m.size < body * 0.98) continue;
+    if (!DETAIL_ID.test(m.str) || m.size < body * 0.8) continue;
     const ring = page.circles.find((c) => Math.hypot(m.cx - c.cx, m.cy - c.cy) < c.r * 0.75 && c.r > m.size * 0.55 && c.r < m.size * 3.2);
+    if (!ring && m.size < body * 0.98) continue;
+    // "NO", "MK": two bare letters are a column heading unless a circle says otherwise.
+    if (!ring && /^[A-Z]{2}$/.test(m.str)) continue;
     let best: { run: TextRun; gap: number } | null = null;
     for (const n of names) {
       if (n === m || !sameDirection(m, n)) continue;
@@ -72,14 +90,17 @@ export function readTitles(page: PageMarks, setBody = Infinity): DetailTitle[] {
       if (!ring && m.size < n.size * 0.85) continue;
       const { along, up } = relative(m, n);
       const reach = Math.max(m.size, n.size, ring ? ring.r : 0);
-      if (Math.abs(up) > reach * 1.5) continue;
+      // The first line of a name that takes two lines sits a little higher.
+      if (Math.abs(up) > reach * 1.9) continue;
       const gap = Math.abs(along) - n.len / 2 - Math.max(m.len / 2, ring?.r ?? 0);
       if (gap < -0.3 * reach || gap > reach * 4) continue;
       if (!best || gap < best.gap) best = { run: n, gap };
     }
     // "N" beside a street name is a north arrow.
     if (!best || m.str === 'N') continue;
-    out.push({ page: page.page, id: m.str, name: best.run.str, box: union(m.box, best.run.box), nameBox: best.run.box });
+    const lines = wholeName(best.run, page.runs);
+    const nameBox = lines.map((l) => l.box).reduce(union);
+    out.push({ page: page.page, id: m.str, name: lines.map((l) => l.str).join(' '), box: union(m.box, nameBox), nameBox });
   }
   return out;
 }

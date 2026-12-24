@@ -25,6 +25,8 @@ export interface Circle {
   cx: number;
   cy: number;
   r: number;
+  /** Directions, in radians, in which something solid sticks out of the circle, such as an arrowhead. */
+  pointers?: number[];
 }
 
 /** Everything read from one page before any meaning is given to it. */
@@ -89,6 +91,8 @@ export interface Callout {
 }
 
 export interface PlanGraph {
+  /** Drawings whose own number could not be read, for example because the text is drawn as lines. */
+  unread: number;
   sheets: Sheet[];
   titles: DetailTitle[];
   callouts: Callout[];

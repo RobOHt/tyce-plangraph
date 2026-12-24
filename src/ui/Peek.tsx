@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { detailArea } from '../engine/areas';
-import { sheetName, whyNot } from '../engine/explain';
+import { sheetName, verdict, whyNot } from '../engine/explain';
 import type { Box } from '../engine/types';
 import { drawRegion } from './render';
 import type { LoadedSet } from './set';
@@ -64,7 +64,7 @@ export function Peek({ set, anchor, onOpen, onClose }: { set: LoadedSet; anchor:
     <div ref={card} className={`peek ${dead ? 'dead' : ''} ${anchor.held ? 'held' : ''}`} style={at ?? { left: -9999, top: 0 }} role="tooltip">
       <header>
         <strong>{c.detail ? `Detail ${c.detail} on ${name}` : `Sheet ${name}`}</strong>
-        {dead ? <span className="tag">Not there</span> : null}
+        {dead ? <span className="tag">{verdict(graph, c) === 'dead' ? 'Not there' : 'Not checked'}</span> : null}
       </header>
       <p>{dead ? whyNot(graph, c) : target!.name || set.names[name.toUpperCase().replace(/[\s-]/g, '')] || 'The whole sheet'}</p>
       {area && <Picture set={set} page={target!.page} area={area} />}

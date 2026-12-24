@@ -19,6 +19,10 @@ export interface OpCodes {
   restore: number;
   transform: number;
   constructPath: number;
+  fill: number;
+  eoFill: number;
+  fillStroke: number;
+  eoFillStroke: number;
   paintFormXObjectBegin: number;
   paintFormXObjectEnd: number;
 }
@@ -67,6 +71,9 @@ export async function readCircles(page: PDFPageProxy, codes: OpCodes, minR = 5, 
   const arcs: Arc[] = [];
   // Some programs draw a circle as dozens of separate short strokes, one after the other.
   let chain: number[] = [];
+  // Small solid shapes, which is how the arrowhead on a marker is drawn.
+  const solids: { x: number; y: number }[] = [];
+  const solid = new Set([codes.fill, codes.eoFill, codes.fillStroke, codes.eoFillStroke]);
   const endChain = () => {
     if (chain.length >= 10) arcsAlong(chain, arcs, minR, maxR);
     chain = [];
@@ -86,6 +93,11 @@ export async function readCircles(page: PDFPageProxy, codes: OpCodes, minR = 5, 
       const data = args?.[1]?.[0] as ArrayLike<number> | undefined;
       const mm = args?.[2] as ArrayLike<number> | undefined;
       if (!data) continue;
+      if (mm && solid.has(args[0])) {
+        const x = (mm[0]! + mm[2]!) / 2, y = (mm[1]! + mm[3]!) / 2;
+        const span = Math.max(mm[2]! - mm[0]!, mm[3]! - mm[1]!) * Math.hypot(m[0], m[1]);
+        if (span > 2 && span < maxR * 2) solids.push({ x: m[0] * x + m[2] * y + m[4], y: m[1] * x + m[3] * y + m[5] });
+      }
       if (data.length === 6 && data[0] === 0 && data[3] === 1) {
         const ax = m[0] * data[1]! + m[2] * data[2]! + m[4], ay = m[1] * data[1]! + m[3] * data[2]! + m[5];
         const bx = m[0] * data[4]! + m[2] * data[5]! + m[4], by = m[1] * data[4]! + m[3] * data[5]! + m[5];
@@ -108,7 +120,12 @@ export async function readCircles(page: PDFPageProxy, codes: OpCodes, minR = 5, 
     }
   }
   endChain();
-  return join(arcs);
+  return join(arcs).map((c) => {
+    const pointers = solids
+      .filter((p) => { const d = Math.hypot(p.x - c.cx, p.y - c.cy); return d > c.r * 0.8 && d < c.r * 1.5; })
+      .map((p) => Math.atan2(p.y - c.cy, p.x - c.cx));
+    return pointers.length ? { ...c, pointers } : c;
+  });
 }
 
 /** Finds the stretches of a line that run along a circle. */
