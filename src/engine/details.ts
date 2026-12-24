@@ -45,6 +45,13 @@ function looksLikeName(s: string): boolean {
   return letters.replace(/[^A-Z]/g, '').length / letters.length > 0.7;
 }
 
+const SCALE = /\bscale\b|\bn\.?t\.?s\b|not to scale|\d\s*"\s*=\s*\d|^\s*1\s*:\s*\d+/i;
+
+/** A scale printed just under or beside a name is what sets a title apart from a note. */
+export function hasScale(page: PageMarks, name: Box, size: number): boolean {
+  return page.runs.some((r) => SCALE.test(r.str) && r.box.x < name.x + name.w + size * 4 && r.box.x + r.box.w > name.x - size * 4 && r.cy > name.y - size * 0.5 && r.cy < name.y + name.h + size * 2.6);
+}
+
 /**
  * A drawing's title is a marker with a number or letter, and beside it a name set in capitals. With a
  * circle around the number the name may be any size. Without one it has to be larger than the notes.
@@ -72,7 +79,7 @@ export function readTitles(page: PageMarks, setBody = Infinity): DetailTitle[] {
     }
     // "N" beside a street name is a north arrow.
     if (!best || m.str === 'N') continue;
-    out.push({ page: page.page, id: m.str, name: best.run.str, box: union(m.box, best.run.box) });
+    out.push({ page: page.page, id: m.str, name: best.run.str, box: union(m.box, best.run.box), nameBox: best.run.box });
   }
   return out;
 }

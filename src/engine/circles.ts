@@ -65,6 +65,12 @@ export async function readCircles(page: PDFPageProxy, codes: OpCodes, minR = 5, 
   let m = page.getViewport({ scale: 1 }).transform as unknown as Matrix;
   const stack: Matrix[] = [];
   const arcs: Arc[] = [];
+  // Some programs draw a circle as dozens of separate short strokes, one after the other.
+  let chain: number[] = [];
+  const endChain = () => {
+    if (chain.length >= 10) arcsAlong(chain, arcs, minR, maxR);
+    chain = [];
+  };
 
   for (let i = 0; i < ops.fnArray.length; i++) {
     const fn = ops.fnArray[i];
@@ -79,7 +85,20 @@ export async function readCircles(page: PDFPageProxy, codes: OpCodes, minR = 5, 
     else if (fn === codes.constructPath) {
       const data = args?.[1]?.[0] as ArrayLike<number> | undefined;
       const mm = args?.[2] as ArrayLike<number> | undefined;
-      if (!data || data.length < 9) continue;
+      if (!data) continue;
+      if (data.length === 6 && data[0] === 0 && data[3] === 1) {
+        const ax = m[0] * data[1]! + m[2] * data[2]! + m[4], ay = m[1] * data[1]! + m[3] * data[2]! + m[5];
+        const bx = m[0] * data[4]! + m[2] * data[5]! + m[4], by = m[1] * data[4]! + m[3] * data[5]! + m[5];
+        const len = Math.hypot(bx - ax, by - ay);
+        if (len < 0.3 || len > maxR * 0.6) { endChain(); continue; }
+        const n = chain.length;
+        const near = (x: number, y: number) => n > 0 && Math.hypot(chain[n - 2]! - x, chain[n - 1]! - y) < 0.3;
+        if (near(ax, ay)) chain.push(bx, by);
+        else if (near(bx, by)) chain.push(ax, ay);
+        else { endChain(); chain.push(ax, ay, bx, by); }
+        continue;
+      }
+      if (data.length < 9) continue;
       const k = Math.hypot(m[0], m[1]);
       if (mm) {
         const span = Math.max(mm[2]! - mm[0]!, mm[3]! - mm[1]!) * k;
@@ -88,7 +107,27 @@ export async function readCircles(page: PDFPageProxy, codes: OpCodes, minR = 5, 
       collect(data, m, arcs, minR, maxR);
     }
   }
+  endChain();
   return join(arcs);
+}
+
+/** Finds the stretches of a line that run along a circle. */
+function arcsAlong(pts: number[], arcs: Arc[], minR: number, maxR: number): void {
+  const n = pts.length / 2;
+  let i = 0;
+  while (i + 5 <= n) {
+    let end = i + 5;
+    let c = fit(pts.slice(i * 2, end * 2));
+    if (!c || c.r < minR || c.r > maxR) { i++; continue; }
+    while (end < n) {
+      const next = fit(pts.slice(i * 2, (end + 1) * 2));
+      if (!next || next.r < minR || next.r > maxR) break;
+      c = next;
+      end++;
+    }
+    arcs.push({ ...c, slices: cover(pts.slice(i * 2, end * 2), c) });
+    i = end - 1;
+  }
 }
 
 function collect(data: ArrayLike<number>, m: Matrix, arcs: Arc[], minR: number, maxR: number): void {

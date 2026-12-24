@@ -52,7 +52,9 @@ export interface DetailTitle {
   id: string;
   /** The drawing's name printed beside the marker. */
   name: string;
+  /** Marker and name together. */
   box: Box;
+  nameBox: Box;
 }
 
 export type CalloutKind =

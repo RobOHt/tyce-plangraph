@@ -1,4 +1,4 @@
-import { DETAIL_ID, inside, relative, sameDirection, union } from './details';
+import { DETAIL_ID, hasScale, inside, relative, sameDirection, union } from './details';
 import { boxesFor, lineAt, readPassages } from './passages';
 import { SHEET_NUMBER, SHEET_PATTERN, SheetIndex, sheetKey, shapeOf } from './sheets';
 import { sliceRun } from './text';
@@ -23,6 +23,10 @@ const DETAIL = String.raw`(?:details?|dets?\.?|dtls?\.?|sections?|sects?\.?|elev
 
 /** "Detail 1, Sheet D5", "Details 1 and 2 on Sheet D4", "Details 1 and 2 on D4". */
 const DETAIL_ON_SHEET = new RegExp(String.raw`\b(${DETAIL})\s+(${ID}(?:${AND}${ID})*)\s*(?:(?:,|on|of|at|in|\/)\s*(?:the\s+)?(?:${SHEET}\s*)?|${SHEET}\s*)(${NUM})(?![\w/])`, 'gi');
+/** "SEE S-503 SECTIONS 5 & 6", "SEE S-509, DETAILS 5 AND 6". */
+const SHEET_THEN_DETAIL = new RegExp(String.raw`(?<![\w/.\-])(${NUM})\s*,?\s*(${DETAIL})\s+(${ID}(?:${AND}${ID})*)(?![\w/"'])`, 'gi');
+/** Words that make it plain a reference is meant, even when the sheet is not in the set. */
+const CUE = /(?:see|refer to|reference|ref\.?|per|details?|dets?\.?|sections?)\s*$/i;
 /** "4/D1", "Details 1 & 2/S-501", and "2/-" for a detail on the same sheet. */
 const SLASHED = new RegExp(String.raw`(?<![\w/.\-])()(${ID}(?:${AND}${ID})*)\s?/\s?(${NUM}(?![\w/])|[-–—](?![\w-]))`, 'g');
 /** "A-213/5", the other way round. Only for sheets that are in the set, because plain fractions look alike. */
@@ -42,7 +46,8 @@ export function readWritten(page: PageMarks, index: SheetIndex): RawCallout[] {
         const end = m.index + m[0].length;
         const here = /^[-–—]$/.test(m[3]!);
         if (!free(m.index, end)) continue;
-        if (here ? own === undefined : !index.looksLikeSheet(m[3]!)) continue;
+        const meant = () => index.sharesLetters(m[3]!) && (m[1] !== '' || CUE.test(p.text.slice(0, m.index)));
+        if (here ? own === undefined : !index.looksLikeSheet(m[3]!) && !meant()) continue;
         const ids = [...m[2]!.matchAll(new RegExp(String.raw`(?<![A-Za-z\d])${ID}(?![A-Za-z\d])`, 'gi'))];
         if (ids.length === 0) continue;
         // "C2/C3" and "W1/W2" are two types of the same thing, not a detail on a sheet.
@@ -63,6 +68,18 @@ export function readWritten(page: PageMarks, index: SheetIndex): RawCallout[] {
           });
         });
       }
+    }
+    for (const m of p.text.matchAll(SHEET_THEN_DETAIL)) {
+      const end = m.index + m[0].length;
+      if (!free(m.index, end) || !index.looksLikeSheet(m[1]!)) continue;
+      used.push([m.index, end]);
+      const listAt = end - m[3]!.length;
+      const ids = [...m[3]!.matchAll(new RegExp(String.raw`(?<![A-Za-z\d])${ID}(?![A-Za-z\d])`, 'gi'))];
+      ids.forEach((id, k) => {
+        const from = k === 0 ? m.index : listAt + id.index;
+        const to = listAt + id.index + id[0].length;
+        out.push({ page: page.page, kind: 'text', detail: id[0].toUpperCase(), sheet: m[1]!, printed: lineAt(p, m.index, end), boxes: boxesFor(p, from, to), word: m[2]!.toLowerCase() });
+      });
     }
     for (const m of p.text.matchAll(REVERSED)) {
       const end = m.index + m[0].length;
@@ -126,15 +143,22 @@ export function readBubbles(page: PageMarks, index: SheetIndex, titles: DetailTi
     const row = cells
       .filter((x) => sameDirection(first, x) && Math.abs(relative(first, x).up) < first.size * 0.6)
       .sort((a, b) => relative(first, a).along - relative(first, b).along);
+    // When two are printed in the same place the later one covers the earlier, so it is the one to read.
     const top = runs
       .filter((r) => DETAIL_ID.test(r.str) && sameDirection(first, r) && relative(first, r).up > first.size * 0.6)
-      .sort((a, b) => b.size - a.size)[0];
+      .reduce<TextRun | undefined>((best, r) => (!best || r.size >= best.size * 0.98 ? r : best), undefined);
     if (!top) continue;
     seen.push(c);
     const target = row[row.length - 1]!;
     const isOwn = own !== undefined && sheetKey(target.str) === own;
-    // A marker that names its own sheet beside a drawing's name is that drawing's title.
-    if (isOwn && titles.some((t) => t.id === top.str && touches(t.box, top.box))) continue;
+    const title = titles.find((t) => t.id === top.str && touches(t.box, top.box));
+    // A marker beside a drawing's name is that drawing's title when it names its own sheet.
+    if (title && isOwn) continue;
+    // With a scale under the name it is a title too, and the sheet it names is where the detail is called from.
+    if (title && hasScale(page, title.nameBox, top.size)) {
+      out.push({ page: page.page, kind: 'sheet', detail: null, sheet: target.str, printed: `${top.str} ${title.name}, called from ${target.str}`, boxes: [target.box] });
+      continue;
+    }
     out.push({
       page: page.page,
       kind: 'bubble',

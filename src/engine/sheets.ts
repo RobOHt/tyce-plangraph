@@ -1,7 +1,7 @@
 import type { PageMarks, Sheet, TextRun } from './types';
 
-/** "A-501", "S101", "S3.1b", "D2", "AG-02", "S3.1-1.0". One to three letters, then digits. */
-export const SHEET_PATTERN = String.raw`[A-Z]{1,3}-?\d{1,3}(?:\.\d{1,2})?(?:-\d{1,2}(?:\.\d{1,2})?)?[A-Za-z]?`;
+/** "A-501", "S101", "S3.1b", "D2", "AG-02", "S3.1-1.0", "A2-312". One to three letters, then digits. */
+export const SHEET_PATTERN = String.raw`[A-Z]{1,3}-?\d{1,4}(?:\.\d{1,2})?(?:-\d{1,3}(?:\.\d{1,2})?)?[A-Za-z]?`;
 export const SHEET_NUMBER = new RegExp(`^${SHEET_PATTERN}$`);
 
 /** The same sheet is often printed as "S-101" in the title block and "S101" in a callout. */
@@ -99,10 +99,17 @@ export class SheetIndex {
     return this.numbers.get(page);
   }
 
+  /** True when some sheet in this set starts with the same letters. */
+  sharesLetters(raw: string): boolean {
+    return this.prefixes.has(sheetKey(raw).replace(/\d.*$/, ''));
+  }
+
   /** True for a sheet in this set, or a number written the way this set writes its sheet numbers. */
   looksLikeSheet(raw: string): boolean {
     const key = sheetKey(raw);
     if (this.byKey.has(key)) return true;
+    // "A-603" can hardly be anything else, even in a set that numbers its sheets "A1-603".
+    if (/^[A-Z]{1,2}-\d{3,4}[A-Z]?$/.test(raw) && this.sharesLetters(raw)) return true;
     return this.shapes.has(shapeOf(key)) && (this.prefixes.has(key.replace(/\d.*$/, '')) || DISCIPLINES.has(key.replace(/\d.*$/, '')));
   }
 }

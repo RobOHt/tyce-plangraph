@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildGraph } from '../src/engine/graph';
 import { readSheets, sheetKey } from '../src/engine/sheets';
 import type { Callout } from '../src/engine/types';
-import { bubble, page, run, sheet, title } from './fixtures';
+import { bubble, centred, page, run, sheet, title } from './fixtures';
 
 const refs = (cs: Callout[]) => cs.map((c) => `${c.detail ?? '*'}/${sheetKey(c.sheet)} ${c.status}`);
 
@@ -24,6 +24,10 @@ describe('sheet numbers', () => {
   it('reads the number that sits in the same spot on every sheet, not the ones in notes', () => {
     const pages = ['A-101', 'A-102', 'S-501'].map((n, i) => sheet(i + 1, n, [run('SEE S-501', 100, 100), run('W12', 300, 300, 30)]));
     expect(readSheets(pages).map((s) => s.number)).toEqual(['A-101', 'A-102', 'S-501']);
+  });
+  it('reads numbers with a digit before the dash', () => {
+    const pages = ['A1-603', 'A2-301', 'A2-312'].map((n, i) => sheet(i + 1, n));
+    expect(readSheets(pages).map((s) => s.number)).toEqual(['A1-603', 'A2-301', 'A2-312']);
   });
   it('leaves a page without a title block unnumbered', () => {
     const pages = [page(1, [run('Cover', 100, 100, 40)]), sheet(2, 'A-101'), sheet(3, 'A-102')];
@@ -53,6 +57,14 @@ describe('written references', () => {
   it('reads the sheet first when it is written that way', () => {
     expect(on(setWith([run('SEE "EAVE DETAIL" S-501/2 FOR FLASHING', 50, 100)]))).toEqual(['2/S501 found']);
   });
+  it('reads the sheet and then its details', () => {
+    expect(on(setWith([run('COLUMN CLAMPS SEE S-501 SECTIONS 1 & 2', 50, 100), run('BRACKETS, SEE S-501, DETAILS 2 AND 3', 50, 130)]))).toEqual([
+      '1/S501 found', '2/S501 found', '2/S501 found', '3/S501 no-detail',
+    ]);
+  });
+  it('reports a sheet written differently from the rest only when a reference is plainly meant', () => {
+    expect(on(setWith([run('BLOCKING, SEE 1/S-66 (SIM.)', 50, 100), run('BAR 3/S-66 TYP', 50, 130)]))).toEqual(['1/S66 no-sheet']);
+  });
   it('treats a dash as this sheet', () => {
     const t = title('2', 'EAVE DETAIL', 300, 300);
     const g = setWith([run('COLLECTOR BEAM PER 2/-', 50, 100), ...t.runs], t.circles);
@@ -80,6 +92,17 @@ describe('markers', () => {
     const marks = [run('S-501', 200, 208, 7), run('1', 209, 178, 8), run('2', 236, 206, 8)];
     const g = setWith(marks, [{ cx: 210, cy: 202, r: 14 }]);
     expect(on(g)).toEqual(['1/S501 found', '2/S501 found']);
+  });
+  it('reads the letter on top when an older one was left underneath', () => {
+    const b = bubble('1', ['S-501'], 200, 200);
+    const g = setWith([centred('9', 200, 198, 9), ...b.runs], b.circles);
+    expect(on(g)).toEqual(['1/S501 found']);
+  });
+  it('takes a title that says where it is called from as a link back, not a detail to look for', () => {
+    const b = bubble('3', ['S501'], 200, 200);
+    const g = setWith([...b.runs, run('ELEVATION', 218, 199, 11), run('SCALE: 1/2" = 1\'-0"', 218, 211, 7)], b.circles);
+    expect(on(g)).toEqual(['*/S501 found']);
+    expect(g.titles.filter((t) => t.page === 1).map((t) => t.id)).toEqual(['3']);
   });
   it('ignores the same two lines without a circle, such as a list of sheets', () => {
     expect(on(setWith([run('D5', 50, 100), run('D6', 50, 110)]))).toEqual([]);
