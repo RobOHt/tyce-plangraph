@@ -125,6 +125,11 @@ describe('trust', () => {
     expect(verdict(gap, gap.callouts[0]!)).toBe('unsure');
     expect(deadGroups(gap)).toEqual([]);
   });
+  it('does not call a detail missing on a sheet where no details could be read', () => {
+    const g = buildGraph([sheet(1, 'A-101', [run('REFER TO 3/A-601 FOR FINISH', 50, 100)]), sheet(2, 'A-601')]);
+    expect(g.callouts[0]!.status).toBe('no-detail');
+    expect(verdict(g, g.callouts[0]!)).toBe('unsure');
+  });
   it('does not count the small pages of a report around the set as unread drawings', () => {
     expect(buildGraph([page(1, [run('Foreword', 100, 100)], [], 612, 792), sheet(2, 'A-101'), sheet(3, 'A-102')]).unread).toBe(0);
   });

@@ -161,7 +161,7 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest('input, select, textarea')) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || (e.target instanceof Element && e.target.closest('input, select, textarea'))) return;
       if (e.key === 'Escape') setAnchor(null);
       else if (e.key === 'ArrowRight' || e.key === 'PageDown') step(1);
       else if (e.key === 'ArrowLeft' || e.key === 'PageUp') step(-1);
@@ -279,7 +279,7 @@ export function App() {
                 {graph.callouts.length === 0
                   ? 'PlanGraph looks for a sheet number in the same corner of every sheet, and for notes and markers that name one.'
                   : `${graph.callouts.length} read on ${numbered} sheets${set.took ? ` in ${(set.took / 1000).toFixed(1)} seconds, in your browser` : ''}.`}
-                {count.unsure > 0 && ` ${count.unsure} could not be checked, because ${graph.unread === 1 ? 'one drawing has' : `${graph.unread} drawings have`} no number that can be read.`}
+                {count.unsure > 0 && ` ${count.unsure} could not be checked.`}
               </p>
             </div>
             <div className="tabs" role="tablist">

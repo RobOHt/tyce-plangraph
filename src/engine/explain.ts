@@ -13,15 +13,19 @@ const byId = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true 
 
 export type Verdict = 'found' | 'dead' | 'unsure';
 
-/** A missing sheet is only certain when every drawing in the file has a number that could be read. */
+/**
+ * A missing sheet is only certain when every drawing in the file has a number that could be read, and a
+ * missing detail only when some details could be read on the sheet it names.
+ */
 export function verdict(graph: PlanGraph, c: Callout): Verdict {
   if (c.status === 'found') return 'found';
-  return c.status === 'no-sheet' && graph.unread > 0 ? 'unsure' : 'dead';
+  if (c.status === 'no-sheet') return graph.unread > 0 ? 'unsure' : 'dead';
+  return graph.titles.some((t) => t.page === c.target?.page) ? 'dead' : 'unsure';
 }
 
 /** Plain words for why a reference leads nowhere. */
 export function whyNot(graph: PlanGraph, c: Callout): string {
-  if (verdict(graph, c) === 'unsure') return `Sheet ${c.sheet} was not found, but ${graph.unread === 1 ? 'one drawing' : `${graph.unread} drawings`} in this file have no number that can be read.`.replace('one drawing in this file have', 'one drawing in this file has');
+  if (c.status === 'no-sheet' && graph.unread > 0) return `Sheet ${c.sheet} was not found, but ${graph.unread === 1 ? 'one drawing' : `${graph.unread} drawings`} in this file have no number that can be read.`.replace('one drawing in this file have', 'one drawing in this file has');
   if (c.status === 'no-sheet') return `There is no sheet ${c.sheet} in this set.`;
   if (c.status === 'found' || !c.target) return '';
   const name = sheetName(graph, c.target.page);

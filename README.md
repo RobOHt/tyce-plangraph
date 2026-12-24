@@ -26,7 +26,7 @@ Open a PDF exported from a CAD or BIM program, or drop it on the page. It is rea
 2. **Sheet numbers.** A title block prints the number in the same spot on every sheet, in large type, with a different value each time. The reader looks for the spot where that holds.
 3. **Details.** A number or letter in a marker with a name beside it, including names that take two lines.
 4. **References.** Notes such as `Detail 1, Sheet D5`, `Details 4 & 5 on Sheet D8`, `A-213/5` and `2/-`, also when they run onto the next line, and markers with one sheet, two sheets or an elevation number at each pointer.
-5. **Following them.** A reference is called dead only when the sheet it names was read and the detail is not on it. If some drawings in the file have no number that can be read, it says so and does not guess.
+5. **Following them.** A reference is called dead only when the sheet it names was read, details were read on it, and the one it asks for is not among them. When that cannot be told, for example because some drawings in the file have no readable number, it says it could not check.
 
 It runs on rules and calls no AI model. The rules are in [`src/engine`](src/engine) and use nothing but pdf.js.
 
@@ -53,7 +53,7 @@ Round 2 is the one to remember. One office numbers its sheets `A2-312` and anoth
 ```bash
 npm install
 npm run dev                          # the page
-npm test                             # 31 tests, two of them read the real drawing sets
+npm test                             # 32 tests, two of them read the real drawing sets
 npm run read -- path/to/set.pdf      # the same reader on the command line
 npm run build
 ```
