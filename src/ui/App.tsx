@@ -22,7 +22,9 @@ type Tab = 'dead' | 'here' | 'sheets';
 function areaAround(boxes: Box[], size: { width: number; height: number }): Box {
   const x0 = Math.min(...boxes.map((b) => b.x)), y0 = Math.min(...boxes.map((b) => b.y));
   const x1 = Math.max(...boxes.map((b) => b.x + b.w)), y1 = Math.max(...boxes.map((b) => b.y + b.h));
-  const w = Math.min(size.width, Math.max(x1 - x0 + 120, size.width * 0.3)), h = Math.min(size.height, Math.max(y1 - y0 + 80, size.height * 0.24));
+  // A phone starts closer in, so the lettering can be read and a finger can tell two lines apart.
+  const phone = window.innerWidth < 700;
+  const w = Math.min(size.width, Math.max(x1 - x0 + (phone ? 40 : 120), phone ? 210 : size.width * 0.3)), h = Math.min(size.height, Math.max(y1 - y0 + 80, phone ? 90 : size.height * 0.24));
   return { x: Math.max(0, Math.min(size.width - w, (x0 + x1) / 2 - w / 2)), y: Math.max(0, Math.min(size.height - h, (y0 + y1) / 2 - h / 2)), w, h };
 }
 

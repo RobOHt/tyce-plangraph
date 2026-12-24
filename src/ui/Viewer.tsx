@@ -290,8 +290,15 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer({ set, pag
               onClick={(e) => {
                 if (dragged.current > 4) return;
                 const touch = (e.nativeEvent as PointerEvent).pointerType === 'touch';
-                if (touch) onAnchor({ callout: c, rect: e.currentTarget.getBoundingClientRect(), held: true });
-                else onOpen(c);
+                if (!touch) return onOpen(c);
+                // On a phone the padded boxes of neighbouring lines overlap, so take the reference nearest to the finger.
+                const near = [...paper.current!.querySelectorAll<HTMLElement>('.ref')]
+                  .map((el) => {
+                    const r = el.getBoundingClientRect();
+                    return { el, r, d: Math.hypot(Math.max(r.left - e.clientX, 0, e.clientX - r.right), Math.max(r.top - e.clientY, 0, e.clientY - r.bottom)) };
+                  })
+                  .reduce((a, b2) => (b2.d < a.d ? b2 : a));
+                onAnchor({ callout: callouts.find((x) => x.id === near.el.dataset.ref) ?? c, rect: near.r, held: true });
               }}
               onDoubleClick={(e) => e.stopPropagation()}
             />
