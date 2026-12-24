@@ -1,0 +1,72 @@
+import type { Box, Circle, DetailTitle, PageMarks, TextRun } from './types';
+
+/** What goes in the top of a marker: "4", "12", "B", "A1", "3A". */
+export const DETAIL_ID = /^(?:\d{1,2}[A-Z]?|[A-Z]{1,2}\d{0,2})$/;
+
+export function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const s = [...values].sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)]!;
+}
+
+export function union(a: Box, b: Box): Box {
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
+}
+
+/** Position of `b` seen from `a`, measured along and across a's own baseline. */
+export function relative(a: TextRun, b: { cx: number; cy: number }): { along: number; up: number } {
+  const dx = b.cx - a.cx;
+  const dy = b.cy - a.cy;
+  const ux = Math.cos(a.angle);
+  const uy = Math.sin(a.angle);
+  return { along: dx * ux + dy * uy, up: dx * uy - dy * ux };
+}
+
+export function sameDirection(a: TextRun, b: TextRun): boolean {
+  const d = Math.abs(Math.atan2(Math.sin(a.angle - b.angle), Math.cos(a.angle - b.angle)));
+  return d < 0.09;
+}
+
+/** The runs of text whose middle is inside the circle. */
+export function inside(c: Circle, runs: TextRun[]): TextRun[] {
+  return runs.filter((r) => Math.hypot(r.cx - c.cx, r.cy - c.cy) < c.r && r.len < c.r * 2.4);
+}
+
+function looksLikeName(s: string): boolean {
+  const letters = s.replace(/[^A-Za-z]/g, '');
+  if (letters.length < 4) return false;
+  return letters.replace(/[^A-Z]/g, '').length / letters.length > 0.7;
+}
+
+/**
+ * A drawing's title is a marker with a number or letter, and beside it a name set in capitals. With a
+ * circle around the number the name may be any size. Without one it has to be larger than the notes.
+ */
+export function readTitles(page: PageMarks): DetailTitle[] {
+  const body = median(page.runs.filter((r) => r.str.length > 3).map((r) => r.size));
+  const names = page.runs.filter((r) => looksLikeName(r.str) && r.size >= body * 0.98);
+  const out: DetailTitle[] = [];
+  for (const m of page.runs) {
+    if (!DETAIL_ID.test(m.str) || m.size < body * 0.98) continue;
+    const ring = page.circles.find((c) => Math.hypot(m.cx - c.cx, m.cy - c.cy) < c.r * 0.75 && c.r > m.size * 0.55 && c.r < m.size * 3.2);
+    let best: { run: TextRun; gap: number } | null = null;
+    for (const n of names) {
+      if (n === m || !sameDirection(m, n)) continue;
+      if (n.size < body * (ring ? 1.05 : 1.15)) continue;
+      // A small character next to large type is a subscript, not a marker.
+      if (!ring && m.size < n.size * 0.85) continue;
+      const { along, up } = relative(m, n);
+      const reach = Math.max(m.size, n.size, ring ? ring.r : 0);
+      if (Math.abs(up) > reach * 1.5) continue;
+      const gap = Math.abs(along) - n.len / 2 - Math.max(m.len / 2, ring?.r ?? 0);
+      if (gap < -0.3 * reach || gap > reach * 4) continue;
+      if (!best || gap < best.gap) best = { run: n, gap };
+    }
+    // "N" beside a street name is a north arrow.
+    if (!best || m.str === 'N') continue;
+    out.push({ page: page.page, id: m.str, name: best.run.str, box: union(m.box, best.run.box) });
+  }
+  return out;
+}
