@@ -37,15 +37,13 @@ export function buildGraph(raw: PageMarks[]): PlanGraph {
     const id = idKey(c.detail);
     const there = titlesByPage.get(page) ?? [];
     // "Detail 1" also stands for a pair drawn as 1A and 1B.
-    const title = there.find((t) => idKey(t.id) === id) ?? (/^\d+$/.test(id) ? there.find((t) => new RegExp(`^${id}[A-Z]$`, 'i').test(t.id)) : undefined);
+    const title = there.find((t) => idKey(t.id) === id) ?? there.find((t) => sameAfterSheet(id, idKey(t.id), sheetKey(c.sheet))) ?? (/^\d+$/.test(id) ? there.find((t) => new RegExp(`^${id}[A-Z]$`, 'i').test(t.id)) : undefined);
     if (title) return { ...base, status: 'found', target: { page, box: title.box, name: title.name } };
     const note = word?.startsWith('sect') ? noteSection(pageByNumber.get(page)!, id) : null;
     if (note) return { ...base, status: 'found', target: { page, box: note.box, name: note.name } };
     return { ...base, status: 'no-detail', target: { page, box: null, name: '' } };
   });
-  // The key to the symbols shows sample markers such as 1 over A101. They are not meant to lead anywhere.
-  const keys = new Set(pages.filter((p) => p.runs.some((r) => /\bsymbols?\b/i.test(r.str) && r.size > body * 1.15)).map((p) => p.page));
-  const real = callouts.filter((c) => !(c.kind === 'bubble' && c.status !== 'found' && keys.has(c.page)));
+  const real = callouts.filter((c) => c.kind !== 'bubble' || c.status === 'found' || !isSample(pageByNumber.get(c.page)!, c.boxes[0]!, body));
 
   const drawings = drawingSheets(sheets);
   const named = new Set(real.map((c) => sheetKey(c.sheet)));
@@ -54,6 +52,7 @@ export function buildGraph(raw: PageMarks[]): PlanGraph {
   return {
     unread: drawings.filter((s) => !s.number).length,
     silent: drawings.filter((s) => { const p = pageByNumber.get(s.page)!; return p.runs.length < 12 && (p.paths ?? 0) > 1500; }).length,
+    blank: pages.reduce((n, p) => n + (p.blank ?? 0), 0),
     part: missing.size > 0 && (drawings.length === 1 || (missing.size >= 4 && missing.size > named.size * 0.25)),
     listed: [...missing].filter((k) => list.has(k)),
     sheets,
@@ -107,4 +106,24 @@ function noteSection(page: PageMarks, id: string): { box: Box; name: string } | 
 
 function hasHeadingBeside(page: PageMarks, cx: number, cy: number, size: number): boolean {
   return page.runs.some((r) => Math.abs(r.cy - cy) < size * 0.5 && r.box.x > cx && r.box.x - cx < size * 6 && r.str.length > 5);
+}
+
+/** "Detail A202N on sheet A202" is the one that is marked 202N, or just N, on that sheet. */
+function sameAfterSheet(id: string, there: string, sheet: string): boolean {
+  const digits = sheet.replace(/^[A-Z]+/, '');
+  const bare = (s: string) => (s.startsWith(sheet) ? s.slice(sheet.length) : s.startsWith(digits) && digits.length > 2 ? s.slice(digits.length) : s);
+  return bare(id) !== '' && bare(id) === bare(there);
+}
+
+/**
+ * The key to the symbols shows sample markers such as 1 over A101. They are not meant to lead anywhere. They stand
+ * in the column under its heading, or anywhere on a sheet that is itself called "Symbols".
+ */
+function isSample(p: PageMarks, box: Box, body: number): boolean {
+  return p.runs.some((r) => {
+    if (!/\bsymbols?\b/i.test(r.str) || r.size <= body * 1.15) return false;
+    if (r.cx > p.width * 0.85 && r.cy > p.height * 0.7) return true;
+    const dx = box.x - r.box.x, dy = box.y - r.cy;
+    return dx > -p.width * 0.12 && dx < p.width * 0.15 && dy > 0 && dy < p.height * 0.65;
+  });
 }

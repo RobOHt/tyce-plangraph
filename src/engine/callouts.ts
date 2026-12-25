@@ -1,4 +1,4 @@
-import { DETAIL_ID, idKey, inside, relative, sameDirection, union } from './details';
+import { DETAIL_ID, idKey, inside, relative, sameDirection, union, WIDE_ID } from './details';
 import { boxesFor, lineAt, readPassages } from './passages';
 import { SHEET_NUMBER, SHEET_PATTERN, SheetIndex, sheetKey, shapeOf } from './sheets';
 import { sliceRun } from './text';
@@ -16,9 +16,9 @@ export interface RawCallout {
 }
 
 const NUM = SHEET_PATTERN;
-const ID = String.raw`(?:\d{1,2}[A-Z]?|[A-Z](?:-?\d{1,2})?)`;
+const ID = String.raw`(?:[A-Z]?\d{3}[A-Z]|\d{1,2}[A-Z]?|[A-Z](?:-?\d{1,2})?)`;
 const AND = String.raw`\s*(?:,\s*and|,\s*or|,|&|\+|and\/or|and|or|thru|through|to|-|–)\s*`;
-const SHEET = String.raw`(?:sheets?|shts?\.?|dwgs?\.?|drawings?)`;
+const SHEET = String.raw`(?:sheets?|shts?\.?|dwgs?\.?|drawings?|pages?)`;
 const DETAIL = String.raw`(?:details?|dets?\.?|dtls?\.?|sections?|sects?\.?|elevations?|elevs?\.?)`;
 
 /** "Detail 1, Sheet D5", "Details 1 and 2 on Sheet D4", "Details 1 and 2 on D4". */
@@ -112,7 +112,7 @@ export function readWritten(page: PageMarks, index: SheetIndex): RawCallout[] {
       // "Per D1" and "on S1" can mean many things, so those need a number that only a sheet would have.
       const loose = /^(?:per|on)$/i.test(m[1]!);
       for (const s of m[2]!.matchAll(numbers)) {
-        const plain = /^[A-Z]{1,2}-?\d{3,4}[A-Z]?$/.test(s[0]);
+        const plain = /^[A-Z]{1,2}-?(?:\d{3,4}[A-Z]?|\d{1,2}\.\d{1,2})$/.test(s[0]);
         if (index.has(s[0]) ? !loose || plain : !loose && plain && /-/.test(s[0]) && index.looksLikeSheet(s[0])) sheetOnly(listAt + s.index, s[0]);
       }
     }
@@ -157,9 +157,10 @@ export function readBubbles(page: PageMarks, index: SheetIndex, titles: DetailTi
       .sort((a, b) => relative(first, a).along - relative(first, b).along);
     const around = row.length !== 1 ? [] : c.corners ? besideSquare(c, first, page.runs) : [];
     // The detail's number is in the upper half, on the middle line. Anything else in there is a tag printed over it.
+    const wide = runs.length === 2 && !c.corners && index.has(first.str);
     const top = turned(c, first, runs, index) ?? runs
       .filter((r) => {
-        if (!DETAIL_ID.test(r.str) || row.includes(r) || !sameDirection(first, r)) return false;
+        if (!(DETAIL_ID.test(r.str) || (wide && WIDE_ID.test(r.str))) || row.includes(r) || !sameDirection(first, r)) return false;
         const { along, up } = relative(first, r);
         return up > first.size * 0.6 && up - middle.up > c.r * 0.1 && Math.abs(along - middle.along) < c.r * 0.4;
       })
@@ -195,10 +196,13 @@ export function readBubbles(page: PageMarks, index: SheetIndex, titles: DetailTi
   return out;
 }
 
-/** A marker that is turned past the vertical keeps its letters readable, so the detail ends up under the sheet. */
+/**
+ * A marker that is turned past the vertical keeps its letters readable, so the detail ends up under the sheet. Some
+ * offices always print it that way. It has to be plain which of the two is the sheet.
+ */
 function turned(c: Circle, sheet: TextRun, runs: TextRun[], index: SheetIndex): TextRun | undefined {
   const other = runs.find((r) => r !== sheet);
-  if (runs.length !== 2 || c.corners || !other || !DETAIL_ID.test(other.str) || !sameDirection(sheet, other) || !index.has(sheet.str)) return undefined;
+  if (runs.length !== 2 || c.corners || !other || !DETAIL_ID.test(other.str) || !sameDirection(sheet, other) || !(index.has(sheet.str) || !index.looksLikeSheet(other.str))) return undefined;
   const middle = relative(sheet, c), { along, up } = relative(sheet, other);
   return middle.up < 0 && up < middle.up - c.r * 0.1 && Math.abs(along - middle.along) < c.r * 0.4 ? other : undefined;
 }
@@ -222,10 +226,12 @@ function outside(c: Circle, sheet: TextRun, runs: TextRun[]): TextRun[] {
 function besideSquare(c: Circle, sheet: TextRun, runs: TextRun[]): TextRun[] {
   if (Math.hypot(sheet.cx - c.cx, sheet.cy - c.cy) > c.r * 0.35) return [];
   return runs.filter((r) => {
-    if (!DETAIL_ID.test(r.str) || !sameDirection(sheet, r) || Math.abs(r.size - sheet.size) > sheet.size * 0.3) return false;
-    const dx = r.cx - c.cx, dy = r.cy - c.cy, far = Math.hypot(dx, dy) / c.r;
-    const quarter = (Math.atan2(dy, dx) - c.facing!) / (Math.PI / 2);
-    return far > 0.85 && far < 1.5 && Math.abs(quarter - Math.round(quarter)) < 0.17;
+    if (!DETAIL_ID.test(r.str) || Math.abs(r.size - sheet.size) > sheet.size * 0.3) return false;
+    const dx = r.cx - c.cx, dy = r.cy - c.cy, far = Math.hypot(dx, dy) / c.r, at = Math.atan2(dy, dx);
+    // With solid triangles the number stands outside, at the tip, and does not always turn with the square.
+    if (far > 1.2 && far < 2.1 && c.pointers?.some((p) => Math.abs(Math.atan2(Math.sin(p - at), Math.cos(p - at))) < 0.3)) return true;
+    const quarter = (at - c.facing!) / (Math.PI / 2);
+    return sameDirection(sheet, r) && far > 0.85 && far < 1.5 && Math.abs(quarter - Math.round(quarter)) < 0.17;
   });
 }
 

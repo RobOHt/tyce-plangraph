@@ -387,6 +387,7 @@ export function App() {
                   : `${plural(read, 'reference')} read on ${plural(drawings.size, 'sheet')}${set.took ? `${set.took >= 100 ? ` in ${(set.took / 1000).toFixed(1)} seconds` : ''}, in your browser` : ''}.`}
                 {count.unsure > 0 && ` ${count.unsure} could not be checked.`}
                 {graph.silent > 0 && ` On ${plural(graph.silent, 'sheet')} the lettering is drawn as lines, which cannot be read.`}
+                {graph.blank > 2 && ` ${graph.blank} markers could not be read, because the lettering in them is drawn as lines.`}
                 {graph.unread > graph.silent && ` ${plural(graph.unread - graph.silent, 'sheet')} ${graph.unread - graph.silent === 1 ? 'has' : 'have'} no number that can be read.`}
               </p>
             </div>

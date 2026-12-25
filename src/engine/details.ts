@@ -3,6 +3,9 @@ import type { Box, Circle, DetailTitle, PageMarks, TextRun } from './types';
 /** What goes in the top of a marker: "4", "12", "B", "A1", "A-1", "3A". */
 export const DETAIL_ID = /^(?:\d{1,2}[A-Z]?|[A-Z]{1,2}|[A-Z]{1,2}-?\d{1,2})$/;
 
+/** Some offices number details after the sheet, "202M" or "A202N". Only taken beside a sheet number that is known. */
+export const WIDE_ID = /^(?=.*\d)[A-Z]{0,2}-?\d{1,3}[A-Z]{0,2}$/;
+
 /** "A-1" in one place and "A1" in another are the same detail. */
 export function idKey(id: string): string {
   return id.toUpperCase().replace('-', '');
@@ -50,12 +53,18 @@ function looksLikeName(s: string, least = 4): boolean {
   return letters.replace(/[^A-Z]/g, '').length / letters.length > 0.7;
 }
 
+/** "East Wall - Laundry". Many offices do not write titles in capitals, but then something else has to show that it is one. */
+function looksWritten(s: string): boolean {
+  return /^[A-Z\d]/.test(s) && /[a-z]{2}/.test(s) && s.length <= 70 && !/[.:;,]$/.test(s) && !SCALE.test(s);
+}
+
 /** All lines of a name, top to bottom: nearly the same type, one line apart, lined up on the left. */
 function wholeName(line: TextRun, runs: TextRun[]): TextRun[] {
+  const written = !looksLikeName(line.str);
   const starts = (r: TextRun) => relative(line, r).along - r.len / 2 + line.len / 2;
   const next = (from: TextRun, dir: 1 | -1) =>
     runs.find((r) => {
-      if (r === from || Math.abs(r.size - line.size) > line.size * 0.16 || SCALE.test(r.str) || !looksLikeName(r.str, 2)) return false;
+      if (r === from || Math.abs(r.size - line.size) > line.size * 0.16 || SCALE.test(r.str) || !(written ? /[A-Za-z]{2}/.test(r.str) : looksLikeName(r.str, 2))) return false;
       if (!sameDirection(line, r) || Math.abs(starts(r)) > line.size * 0.8) return false;
       const step = relative(from, r).up * dir;
       return step > line.size * 0.7 && step < line.size * 1.6;
@@ -98,18 +107,21 @@ function claimsOn(page: PageMarks, setBody: number, own: string | undefined, isS
   // A sheet with few notes has mostly large type on it, so the set's usual note size is the ceiling.
   const body = Math.min(setBody, bodySize([page]));
   const key = (s: string) => s.toUpperCase().replace(/[\s-]/g, '');
-  const names = page.runs.filter((r) => looksLikeName(r.str) && r.size >= body * 0.98 && !SCALE.test(r.str));
+  const names = page.runs.filter((r) => (looksLikeName(r.str) || looksWritten(r.str)) && r.size >= body * 0.98 && !SCALE.test(r.str));
   const claims: Claim[] = [];
   for (const m of page.runs) {
-    if (!DETAIL_ID.test(m.str) || m.size < body * 0.8) continue;
+    if (!WIDE_ID.test(m.str) && !DETAIL_ID.test(m.str)) continue;
+    if (m.size < body * 0.8) continue;
     // "N" beside a street name is a north arrow.
     if (m.str === 'N') continue;
     const around = (c: Circle) => Math.hypot(m.cx - c.cx, m.cy - c.cy) < c.r * 0.75 && c.r > m.size * 0.55 && c.r < m.size * 3.2;
     const ring = page.circles.find((c) => !c.corners && around(c));
     const triangle = !ring && page.circles.some((c) => c.corners === 3 && around(c));
+    // The sheet's own number under it in the circle proves that a marker belongs to a drawing on this sheet.
+    const proven = !!ring && inside(ring, page.runs).some((r) => r !== m && key(r.str) === own && relative(m, r).up < 0);
     // The sheet's own number in the title block has the sheet's name beside it. Only when a circle holds it twice
     // is it a drawing, such as drawing A1 on sheet A1.
-    if (key(m.str) === own && !(ring && inside(ring, page.runs).some((r) => r !== m && key(r.str) === own && relative(m, r).up < 0))) continue;
+    if ((key(m.str) === own || !DETAIL_ID.test(m.str)) && !proven) continue;
     // Some sets print the marker as a box: the detail's number, and the sheet's own number right under it.
     const boxed = !ring && own !== undefined && page.runs.some((r) => {
       if (key(r.str) !== own || !sameDirection(m, r)) return false;
@@ -137,6 +149,7 @@ function claimsOn(page: PageMarks, setBody: number, own: string | undefined, isS
       const lines = wholeName(n, page.runs);
       const scaled = hasScale(page, lines.map((l) => l.box).reduce(union), n.size);
       if (elsewhere && !scaled) continue;
+      if (!looksLikeName(n.str) && !(ring && n.size >= body * 1.05 && (scaled || proven))) continue;
       claims.push({ page: page.page, mark: m, ring: marked, triangle, lines, gap: gap / reach, before: along < 0, scaled, size: n.size });
     }
   }

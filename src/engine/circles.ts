@@ -26,6 +26,14 @@ export interface OpCodes {
   paintFormXObjectEnd: number;
 }
 
+export interface Line {
+  x: number;
+  y: number;
+  len: number;
+  /** Its direction, in radians. */
+  turn: number;
+}
+
 interface Arc {
   cx: number;
   cy: number;
@@ -63,7 +71,7 @@ function fit(points: number[]): { cx: number; cy: number; r: number } | null {
  * Finds the circles, squares and triangles drawn on a sheet. CAD programs draw a circle as four curves, as many short lines, or
  * as separate pieces, so every piece that fits a circle is kept and pieces are added up afterwards.
  */
-export async function readShapes(page: PDFPageProxy, codes: OpCodes, minR = 5, maxR = 60): Promise<{ circles: Circle[]; paths: number }> {
+export async function readShapes(page: PDFPageProxy, codes: OpCodes, minR = 5, maxR = 60): Promise<{ circles: Circle[]; paths: number; lines: Line[]; strokes: number[] }> {
   const ops = await page.getOperatorList();
   let m = page.getViewport({ scale: 1 }).transform as unknown as Matrix;
   const stack: Matrix[] = [];
@@ -74,6 +82,10 @@ export async function readShapes(page: PDFPageProxy, codes: OpCodes, minR = 5, m
   const solids: { x: number; y: number }[] = [];
   const solid = new Set([codes.fill, codes.eoFill, codes.fillStroke, codes.eoFillStroke]);
   let paths = 0;
+  // Straight lines about as long as a marker is wide. One through the middle is what divides a marker in two.
+  const lines: Line[] = [];
+  // The middle of every small path, as x and y one after the other. Lettering that is drawn as lines is made of those.
+  const strokes: number[] = [];
   const boxes: Circle[] = [];
   const endChain = () => {
     if (chain.length >= 10) arcsAlong(chain, arcs, minR, maxR);
@@ -96,6 +108,10 @@ export async function readShapes(page: PDFPageProxy, codes: OpCodes, minR = 5, m
       const data = args?.[1]?.[0] as ArrayLike<number> | undefined;
       const mm = args?.[2] as ArrayLike<number> | undefined;
       if (!data) continue;
+      if (mm && Math.max(mm[2]! - mm[0]!, mm[3]! - mm[1]!) * Math.hypot(m[0], m[1]) < 12) {
+        const x = (mm[0]! + mm[2]!) / 2, y = (mm[1]! + mm[3]!) / 2;
+        strokes.push(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
+      }
       if (mm && solid.has(args[0])) {
         const x = (mm[0]! + mm[2]!) / 2, y = (mm[1]! + mm[3]!) / 2;
         const span = Math.max(mm[2]! - mm[0]!, mm[3]! - mm[1]!) * Math.hypot(m[0], m[1]);
@@ -105,6 +121,7 @@ export async function readShapes(page: PDFPageProxy, codes: OpCodes, minR = 5, m
         const ax = m[0] * data[1]! + m[2] * data[2]! + m[4], ay = m[1] * data[1]! + m[3] * data[2]! + m[5];
         const bx = m[0] * data[4]! + m[2] * data[5]! + m[4], by = m[1] * data[4]! + m[3] * data[5]! + m[5];
         const len = Math.hypot(bx - ax, by - ay);
+        if (len > minR * 2 && len < maxR * 2) lines.push({ x: (ax + bx) / 2, y: (ay + by) / 2, len, turn: Math.atan2(by - ay, bx - ax) });
         if (len < 0.3 || len > maxR * 1.5) { endChain(); continue; }
         const n = chain.length;
         const near = (x: number, y: number) => n > 0 && Math.hypot(chain[n - 2]! - x, chain[n - 1]! - y) < 0.3;
@@ -134,7 +151,7 @@ export async function readShapes(page: PDFPageProxy, codes: OpCodes, minR = 5, m
       .map((p) => Math.atan2(p.y - c.cy, p.x - c.cx));
     return pointers.length ? { ...c, pointers } : c;
   });
-  return { circles, paths };
+  return { circles, paths, lines, strokes };
 }
 
 /** Finds the stretches of a line that run along a circle. */
@@ -178,8 +195,15 @@ function box(pts: number[], boxes: Circle[], minR: number, maxR: number): void {
 
 function collect(data: ArrayLike<number>, m: Matrix, arcs: Arc[], boxes: Circle[], minR: number, maxR: number): void {
   let pts: number[] = [];
+  // Stretches of curves, each with where it starts and ends in the list of points.
+  let bends: [number, number][] = [];
   let x = 0, y = 0;
   const put = (px: number, py: number) => pts.push(m[0] * px + m[2] * py + m[4], m[1] * px + m[3] * py + m[5]);
+  const bend = (from: number) => {
+    const last = bends[bends.length - 1];
+    if (last && last[1] === from) last[1] = pts.length;
+    else bends.push([Math.max(0, from - 2), pts.length]);
+  };
   const flush = () => {
     // Closing a line back to its start is not always written out.
     if ((pts.length === 6 || pts.length === 8) && Math.hypot(pts[0]! - pts[pts.length - 2]!, pts[1]! - pts[pts.length - 1]!) > 0.5) pts.push(pts[0]!, pts[1]!);
@@ -187,7 +211,15 @@ function collect(data: ArrayLike<number>, m: Matrix, arcs: Arc[], boxes: Circle[
     if (pts.length >= 10) {
       const c = fit(pts);
       if (c && c.r >= minR && c.r <= maxR) arcs.push({ ...c, slices: cover(pts, c) });
+      // Half of a marker is sometimes drawn in one go with the edge of its pointer.
+      else if (!c && bends.length > 0) {
+        for (const [from, to] of bends) {
+          const part = pts.slice(from, to), b = part.length >= 10 ? fit(part) : null;
+          if (b && b.r >= minR && b.r <= maxR) arcs.push({ ...b, slices: cover(part, b) });
+        }
+      }
     }
+    bends = [];
     pts = [];
   };
   for (let i = 0; i < data.length; ) {
@@ -201,17 +233,21 @@ function collect(data: ArrayLike<number>, m: Matrix, arcs: Arc[], boxes: Circle[
       put(x, y);
     } else if (op === 2) {
       const [x1, y1, x2, y2, x3, y3] = [data[i++]!, data[i++]!, data[i++]!, data[i++]!, data[i++]!, data[i++]!];
+      const from = pts.length;
       for (const t of [0.25, 0.5, 0.75, 1]) {
         const u = 1 - t;
         put(u * u * u * x + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3, u * u * u * y + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3);
       }
+      bend(from);
       x = x3; y = y3;
     } else if (op === 3) {
       const [x1, y1, x2, y2] = [data[i++]!, data[i++]!, data[i++]!, data[i++]!];
+      const from = pts.length;
       for (const t of [0.5, 1]) {
         const u = 1 - t;
         put(u * u * x + 2 * u * t * x1 + t * t * x2, u * u * y + 2 * u * t * y1 + t * t * y2);
       }
+      bend(from);
       x = x2; y = y2;
     }
   }

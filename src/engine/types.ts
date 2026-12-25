@@ -40,6 +40,8 @@ export interface PageMarks {
   height: number;
   runs: TextRun[];
   circles: Circle[];
+  /** Markers with nothing in them that can be read, because their lettering is drawn as lines. */
+  blank?: number;
   /** How many paths are drawn on the page. Many paths and hardly any text means the lettering is drawn as lines. */
   paths?: number;
 }
@@ -100,6 +102,8 @@ export interface PlanGraph {
   unread: number;
   /** Drawings with next to no text, because their lettering is drawn as lines or is part of a picture. */
   silent: number;
+  /** Markers whose lettering is drawn as lines, so they can be seen and not read. */
+  blank: number;
   /** True when so many of the sheets it names are missing that the file must be part of a larger set. */
   part: boolean;
   /** Sheets that are in the set's own list of sheets and not in the file. */

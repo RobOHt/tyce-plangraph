@@ -120,6 +120,9 @@ describe('titles', () => {
     const b = bubble('7', ['A101'], 200, 200);
     const g = buildGraph([sheet(1, 'G-001', [run('SYMBOLS', 100, 60, 14), ...b.runs], b.circles), sheet(2, 'A-101')]);
     expect(g.callouts).toEqual([]);
+    // On a plan that has a small key in a corner, the other markers are meant.
+    const plan = bubble('7', ['A101'], 700, 300);
+    expect(buildGraph([sheet(1, 'A-102', [run('SYMBOL LEGEND', 100, 500, 14), ...plan.runs], plan.circles), sheet(2, 'A-101')]).callouts).toHaveLength(1);
   });
 });
 
@@ -188,6 +191,14 @@ describe('titles beside markers', () => {
   it('does not read a north arrow as a title', () => {
     const n = title('N', 'MAIN STREET', 100, 400);
     expect(buildGraph([sheet(1, 'A-101', n.runs, n.circles)]).titles).toEqual([]);
+  });
+  it('reads a name in lower case when the circle or a scale shows that it is a title', () => {
+    const t = title('2', 'East Wall - Laundry', 100, 400), note = title('3', 'Laundry sink as', 100, 200);
+    const scale = run('1 : 20', t.runs[1]!.box.x, 412, 8);
+    const g = buildGraph([sheet(1, 'A-101', [run('SEE 2/A-402', 50, 100)]), sheet(2, 'A-402', [...t.runs, scale, ...note.runs], [...t.circles, ...note.circles])]);
+    expect(g.titles.map((x) => `${x.id} ${x.name}`)).toEqual(['2 East Wall - Laundry']);
+    const own = bubble('4', ['A-402'], 100, 400);
+    expect(buildGraph([sheet(1, 'A-101'), sheet(2, 'A-402', [...own.runs, run('Site image', 120, 400, 11)], own.circles)]).titles.map((x) => x.name)).toEqual(['Site image']);
   });
   it('knows drawing A1 on sheet A1 by the circle that holds the number twice', () => {
     const b = bubble('A1', ['A1'], 100, 400, 16);
@@ -262,6 +273,20 @@ describe('markers', () => {
     const b = bubble('2', ['S-501'], 200, 200);
     const dashes = [centred('-', 200, 198, 9), centred('-', 200, 209, 7)];
     expect(on(setWith([...b.runs, ...dashes, ...dashes, ...dashes, ...dashes], b.circles))).toEqual(['2/S501 found']);
+  });
+  it('reads a marker that always has the sheet on top', () => {
+    const marks = [centred('S501', 200, 198, 8), centred('2', 200, 211, 8)];
+    expect(on(setWith(marks, [{ cx: 200, cy: 200, r: 14 }]))).toEqual(['2/S501 found']);
+  });
+  it('reads details that are numbered after their sheet', () => {
+    const b = bubble('501B', ['S-501'], 200, 200), t = bubble('501B', ['S-501'], 100, 400);
+    const g = buildGraph([sheet(1, 'A-101', [...b.runs, run('REFER TO DETAIL S501B ON PAGE S-501', 50, 100)], b.circles), sheet(2, 'S-501', [...t.runs, run('TYPICAL CHASE', 118, 400, 10)], t.circles)]);
+    expect(on(g).sort()).toEqual(['501B/S501 found', 'S501B/S501 found']);
+  });
+  it('reads a number at the tip of a solid triangle on a square', () => {
+    const sheetNumber = centred('S-501', 210, 206, 8);
+    const c = { cx: 210, cy: 203, r: 20, corners: 4 as const, facing: 0, pointers: [Math.PI / 2] };
+    expect(on(setWith([sheetNumber, centred('2', 210, 240, 8), centred('1', 244, 206, 8)], [c]))).toEqual(['2/S501 found']);
   });
   it('reads detail over sheet inside a circle', () => {
     const b = bubble('2', ['S-501'], 200, 200);

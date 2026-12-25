@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { detailArea } from '../src/engine/areas';
 import { readShapes, type OpCodes } from '../src/engine/circles';
+import { blankMarkers } from '../src/engine/read';
 import { readSheetNames } from '../src/engine/outline';
 import { readRuns } from '../src/engine/text';
 import type { DetailTitle } from '../src/engine/types';
@@ -37,6 +38,24 @@ describe('circles', () => {
     expect(await circles([path(ring(100, 80, 14, 0, 0.5)), path(ring(100, 80, 14, 0.5, 1))])).toHaveLength(1);
     expect(await circles([path(ring(100, 80, 14, 0, 0.5))])).toHaveLength(0);
     expect(await circles([path(ring(100, 80, 30, 0, 0.25))])).toHaveLength(0);
+  });
+  it('adds up two halves when one of them runs on along the edge of the pointer', async () => {
+    const half: Op = [OPS.constructPath, [STROKE, [[0, 0, 18, 2, 0, 8, 8, 0, 18, 0, 2, 28, 0, 36, 8, 36, 18, 1, 43, 18]], [0, 0, 43, 18]]];
+    expect(await circles([half, path(ring(18, 18, 18, 0, 0.5))])).toHaveLength(1);
+    expect(await circles([half])).toHaveLength(0);
+  });
+  it('counts divided circles without any text, because their lettering is drawn as lines', async () => {
+    const letters = (x: number) => [[-4, -7], [-1, -7], [-4, 6], [0, 6], [4, 6]].map(([dx, dy]) => path([[x + dx!, 80 + dy!], [x + dx! + 2, 82 + dy!], [x + dx!, 84 + dy!]]));
+    const across = (x: number) => path([[x - 14, 80], [x + 14, 80]]);
+    const { circles: found, lines, strokes } = await readShapes(pageWith([
+      path(ring(100, 80, 14)), across(100), ...letters(100),
+      // Text that can be read, a height mark with a second line, and a circle with nothing in it.
+      path(ring(200, 80, 14)), across(200), ...letters(200),
+      path(ring(300, 80, 14)), across(300), path([[300, 66], [300, 94]]), ...letters(300),
+      path(ring(400, 80, 14)), across(400),
+    ]), OPS);
+    const text = { str: 'A1', cx: 200, cy: 74, len: 10, size: 8, angle: 0, box: { x: 195, y: 70, w: 10, h: 8 } };
+    expect(blankMarkers(found, lines, strokes, [text]).map((c) => Math.round(c.cx))).toEqual([100]);
   });
   it('tells a square from a circle, and leaves out other boxes and zigzags', async () => {
     const [c, ...more] = await circles([path([[0, 0], [30, 0], [30, 30], [0, 30], [0, 0]]), path([[100, 0], [140, 0], [140, 30], [100, 30], [100, 0]]), path([[0, 0], [5, 9], [10, 0], [15, 9], [20, 0], [25, 9]])]);
