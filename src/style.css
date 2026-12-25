@@ -47,14 +47,15 @@ ul { list-style: none; }
 .sheets { border-right: 1px solid var(--line); }
 .refs { border-left: 1px solid var(--line); }
 .sheets h2 { font-size: 12px; font-weight: 600; color: var(--soft); padding: 13px 16px 7px; }
-.sheets ul { overflow-y: auto; flex: 1; padding: 0 8px 10px; }
-.sheets li button { width: 100%; display: grid; grid-template-columns: 1fr auto; column-gap: 8px; text-align: left; padding: 6px 8px; border-radius: 7px; }
-.sheets li button:hover { background: #f4f5f8; }
-.sheets li button[aria-current] { background: var(--blue-wash); }
-.sheets li b { font-weight: 600; font-variant-numeric: tabular-nums; }
-.sheets li span { grid-column: 1 / -1; color: var(--soft); font-size: 12px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.sheets li em { grid-row: 1; grid-column: 2; font-style: normal; font-size: 12px; color: var(--soft); font-variant-numeric: tabular-nums; align-self: center; }
-.sheets li em.dead { color: #fff; background: var(--red); font-weight: 600; border-radius: 9px; padding: 0 7px; line-height: 18px; }
+.sheets ul { overflow-y: auto; flex: 1; }
+.names { padding: 0 8px 10px; }
+.names li button { width: 100%; display: grid; grid-template-columns: 1fr auto; column-gap: 8px; text-align: left; padding: 6px 8px; border-radius: 7px; }
+.names li button:hover { background: #f4f5f8; }
+.names li button[aria-current] { background: var(--blue-wash); }
+.names li b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.names li span { grid-column: 1 / -1; color: var(--soft); font-size: 12px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.names li em { grid-row: 1; grid-column: 2; font-style: normal; font-size: 12px; color: var(--soft); font-variant-numeric: tabular-nums; align-self: center; }
+.names li em.dead { color: #fff; background: var(--red); font-weight: 600; border-radius: 9px; padding: 0 7px; line-height: 18px; }
 .source { padding: 10px 16px 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--soft); }
 
 /* The drawing */
@@ -141,6 +142,9 @@ ul { list-style: none; }
 
 .cover { position: fixed; inset: 0; z-index: 30; background: rgba(236, 238, 242, 0.86); display: grid; place-items: center; padding: 20px; }
 .cover.drop { pointer-events: none; }
+/* A sample is usually there at once, and a cover that flashes would only be in the way. */
+.cover.soon { animation: appear 0.15s 0.3s both; }
+@keyframes appear { from { opacity: 0; } }
 .sheetcard { background: var(--panel); border-radius: 13px; padding: 24px 26px; width: min(420px, 100%); box-shadow: 0 14px 44px rgba(20, 24, 31, 0.18); display: grid; gap: 9px; }
 .sheetcard h2 { font-size: 16px; overflow-wrap: anywhere; }
 .sheetcard .solid { justify-self: start; margin-top: 6px; }
@@ -162,11 +166,10 @@ ul { list-style: none; }
   .sets { order: 3; width: 100%; margin: 0; }
   .sets button { flex: 1; padding: 5px 6px; font-size: 13px; }
   .work { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(210px, 42%); }
-  .stage { grid-row: 1; }
-  .refs { grid-row: 2; border-left: 0; border-top: 1px solid var(--line); }
+  .stage { grid-row: 1; grid-column: 1; }
+  .refs { grid-row: 2; grid-column: 1; border-left: 0; border-top: 1px solid var(--line); }
   .sheets { display: none; }
-  .tab-sheets .sheets { display: flex; grid-row: 2; grid-column: 1; z-index: 2; margin-top: 74px; border: 0; }
-  .tab-sheets .sheets h2, .source { display: none; }
+  .names { padding: 6px; }
   .tabs .phone { display: block; }
   .tabs { gap: 20px; padding: 0 14px; }
   .tally { padding: 10px 14px 5px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }

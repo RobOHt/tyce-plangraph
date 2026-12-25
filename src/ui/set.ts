@@ -38,6 +38,8 @@ export const SAMPLES: Sample[] = [
 ];
 
 export interface LoadedSet {
+  /** Names the set in the browser's history, so Back can return to it. */
+  key: string;
   name: string;
   doc: PDFDocumentProxy;
   graph: PlanGraph;
@@ -49,32 +51,48 @@ export interface LoadedSet {
 
 const assets = (dir: string) => new URL(dir, document.baseURI).toString();
 
-function open(source: { url: string } | { data: Uint8Array }): Promise<PDFDocumentProxy> {
-  return pdfjs.getDocument({ ...source, standardFontDataUrl: assets('pdfjs/standard_fonts/'), cMapUrl: assets('pdfjs/cmaps/'), cMapPacked: true }).promise;
+/** Opens a file. It is let go again when the request is dropped before the file could be shown. */
+async function open(source: { url: string } | { data: Uint8Array }, signal: AbortSignal): Promise<PDFDocumentProxy> {
+  const task = pdfjs.getDocument({
+    ...source,
+    standardFontDataUrl: assets('pdfjs/standard_fonts/'),
+    cMapUrl: assets('pdfjs/cmaps/'),
+    cMapPacked: true,
+    iccUrl: assets('pdfjs/iccs/'),
+    wasmUrl: assets('pdfjs/wasm/'),
+  });
+  signal.addEventListener('abort', () => void task.destroy(), { once: true });
+  return task.promise;
 }
 
-export async function loadSample(s: Sample): Promise<LoadedSet> {
+export async function loadSample(s: Sample, signal: AbortSignal): Promise<LoadedSet> {
   const [doc, saved] = await Promise.all([
-    open({ url: assets(s.pdf) }),
-    fetch(assets(s.graph)).then((r) => {
+    open({ url: assets(s.pdf) }, signal),
+    fetch(assets(s.graph), { signal }).then((r) => {
       if (!r.ok) throw new Error(`Could not load ${s.graph}`);
       return r.json() as Promise<{ graph: PlanGraph; names: Record<string, string> }>;
     }),
   ]);
-  return { name: s.name, doc, graph: saved.graph, names: saved.names, took: null, sample: s };
+  return { key: s.id, name: s.name, doc, graph: saved.graph, names: saved.names, took: null, sample: s };
 }
 
 export class NothingToRead extends Error {}
 
-export async function readFile(file: File, onPage: (done: number, total: number) => void): Promise<LoadedSet> {
-  const doc = await open({ data: new Uint8Array(await file.arrayBuffer()) });
+export async function readFile(file: File, key: string, signal: AbortSignal, onPage: (done: number, total: number) => void): Promise<LoadedSet> {
+  const data = new Uint8Array(await file.arrayBuffer());
+  signal.throwIfAborted();
+  const doc = await open({ data }, signal);
   const t0 = performance.now();
   const pages: PageMarks[] = [];
   for (let i = 1; i <= doc.numPages; i++) {
     pages.push(await readPage(doc, i, pdfjs.OPS as unknown as OpCodes));
+    signal.throwIfAborted();
     onPage(i, doc.numPages);
   }
-  if (pages.every((p) => p.runs.length < 5)) throw new NothingToRead();
+  if (pages.every((p) => p.runs.length < 5)) {
+    void doc.loadingTask.destroy();
+    throw new NothingToRead();
+  }
   const graph = buildGraph(pages);
-  return { name: file.name.replace(/\.pdf$/i, ''), doc, graph, names: await readSheetNames(doc), took: performance.now() - t0, sample: null };
+  return { key, name: file.name.replace(/\.pdf$/i, ''), doc, graph, names: await readSheetNames(doc), took: performance.now() - t0, sample: null };
 }

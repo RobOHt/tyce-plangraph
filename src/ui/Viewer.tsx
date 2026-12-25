@@ -33,7 +33,8 @@ interface Props {
   callouts: Callout[];
   label: (c: Callout) => string;
   onOpen: (c: Callout) => void;
-  onAnchor: (a: Anchor | null) => void;
+  /** With `kept`, a card that a finger or the keyboard opened stays. */
+  onAnchor: (a: Anchor | null, kept?: boolean) => void;
 }
 
 interface View {
@@ -223,7 +224,10 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer({ set, pag
 
   const fingers = useRef(new Map<number, { x: number; y: number }>());
   const dragged = useRef(0);
+  // Kept from the press, because the click that follows does not say in every browser what made it.
+  const finger = useRef(false);
   const onDown = (e: React.PointerEvent) => {
+    finger.current = e.pointerType !== 'mouse';
     if (e.button !== 0) return;
     cancelAnimationFrame(frame.current);
     fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -284,13 +288,13 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer({ set, pag
               aria-label={label(c)}
               data-ref={c.id}
               onPointerEnter={(e) => e.pointerType === 'mouse' && fingers.current.size === 0 && onAnchor({ callout: c, rect: e.currentTarget.getBoundingClientRect(), held: false })}
-              onPointerLeave={(e) => e.pointerType === 'mouse' && onAnchor(null)}
+              onPointerLeave={(e) => e.pointerType === 'mouse' && onAnchor(null, true)}
               onFocus={(e) => e.currentTarget.matches(':focus-visible') && onAnchor({ callout: c, rect: e.currentTarget.getBoundingClientRect(), held: true })}
               onBlur={() => onAnchor(null)}
               onClick={(e) => {
                 if (dragged.current > 4) return;
-                const touch = (e.nativeEvent as PointerEvent).pointerType === 'touch';
-                if (!touch) return onOpen(c);
+                // A press on the keyboard arrives as a click with a count of zero.
+                if (!finger.current || e.detail === 0) return onOpen(c);
                 // On a phone the padded boxes of neighbouring lines overlap, so take the reference nearest to the finger.
                 const near = [...paper.current!.querySelectorAll<HTMLElement>('.ref')]
                   .map((el) => {
