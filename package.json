@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "samples": "vite-node scripts/build-samples.ts",
-    "read": "vite-node scripts/graph.ts"
+    "read": "vite-node scripts/graph.ts",
+    "gaps": "vite-node scripts/gaps.ts"
   },
   "dependencies": {
     "pdfjs-dist": "^6.5.438",

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deadGroups, verdict } from '../src/engine/explain';
+import { deadGroups, verdict, whyNot } from '../src/engine/explain';
 import { buildGraph } from '../src/engine/graph';
 import { readSheets, sheetKey } from '../src/engine/sheets';
 import { joinRuns, sliceRun } from '../src/engine/text';
@@ -158,6 +158,13 @@ describe('trust', () => {
     expect(verdict(gap, gap.callouts[0]!)).toBe('unsure');
     expect(deadGroups(gap)).toEqual([]);
   });
+  it('does not call a detail missing on a sheet with markers that cannot be read', () => {
+    const t = title('1', 'WALL SECTION', 100, 400), notes = [run('SEE 2/A-501', 50, 100)];
+    const all = (blank: number) => buildGraph([sheet(1, 'A-101', notes), { ...sheet(2, 'A-501', t.runs, t.circles), blank }]);
+    expect(verdict(all(0), all(0).callouts[0]!)).toBe('dead');
+    expect(verdict(all(3), all(3).callouts[0]!)).toBe('unsure');
+    expect(whyNot(all(3), all(3).callouts[0]!)).toBe('3 markers on A-501 cannot be read, because the lettering is drawn as lines.');
+  });
   it('does not call a detail missing on a sheet where no details could be read', () => {
     const g = buildGraph([sheet(1, 'A-101', [run('REFER TO 3/A-601 FOR FINISH', 50, 100)]), sheet(2, 'A-601')]);
     expect(g.callouts[0]!.status).toBe('no-detail');
@@ -197,6 +204,9 @@ describe('titles beside markers', () => {
     const grid = () => ({ runs: [centred('2', 1050, 300, 10), run('BSA ENGINEERING LTD', 1064, 300, 12)], circles: [{ cx: 1050, cy: 297, r: 9 }] });
     const g = buildGraph(['A-101', 'A-102', 'A-103', 'A-104', 'A-105'].map((n, i) => sheet(i + 1, n, grid().runs, grid().circles)));
     expect(g.titles).toEqual([]);
+    // On one sheet alone, the column above the sheet's number gives it away.
+    const one = { runs: [centred('2', 1106, 300, 10), run('SINO ENGINEERING LTD', 1120, 300, 12)], circles: [{ cx: 1106, cy: 297, r: 9 }] };
+    expect(buildGraph([sheet(1, 'A-101', one.runs, one.circles), sheet(2, 'A-102')]).titles).toEqual([]);
   });
   it('does not claim that a detail is missing when the only titles may be lines of a table', () => {
     const g = buildGraph([sheet(1, 'A-101', [run('SEE 3/A-102', 50, 100)]), sheet(2, 'A-102', [run('1', 100, 400, 12), run('ISSUED FOR TENDER', 112, 400, 12)])]);
@@ -293,6 +303,21 @@ describe('markers', () => {
     const b = bubble('2', ['102'], 200, 200), t = title('2', 'WALL SECTION', 100, 400), tag = bubble('2', ['105'], 400, 200);
     expect(on(buildGraph([sheet(1, 'A-101', [...b.runs, ...tag.runs], [...b.circles, ...tag.circles]), sheet(2, 'A-102', t.runs, t.circles)]))).toEqual(['2/A102 found']);
   });
+  it('trusts a circle with a line through it, also when the numbers look unusual', () => {
+    const b = bubble('302', ['S03'], 200, 200), loose = bubble('302', ['S03'], 400, 200);
+    const g = buildGraph([sheet(1, 'A-101', [...b.runs, ...loose.runs], [{ ...b.circles[0]!, split: true }, ...loose.circles]), sheet(2, 'A-102')]);
+    expect(on(g)).toEqual(['302/S03 no-sheet']);
+  });
+  it('does not take a title mark without a name for a reference', () => {
+    const b = bubble('D', ['A-101'], 300, 300);
+    const g = buildGraph([sheet(1, 'A-101', [...b.runs, centred('SCALE/ÉCHELLE 1:10', 300, 322, 7), run('SEE DETAIL D/A-101', 600, 500)], b.circles), sheet(2, 'A-102')]);
+    expect(on(g)).toEqual(['D/A101 found']);
+  });
+  it('reads notes in French', () => {
+    const t = title('PD1', 'ROOF ANCHOR', 100, 400);
+    const g = buildGraph([sheet(1, 'A-101', [run('SE RÉFÉRER AU DÉTAIL PD01 SUR LE DESSIN S-103.', 50, 100), run('VOIR DESSIN S-103', 50, 140)]), sheet(2, 'S-103', t.runs, t.circles)]);
+    expect(g.callouts.map((c) => `${c.detail ?? '*'}/${c.sheet}`)).toEqual(['PD01/S-103', '*/S-103']);
+  });
   it('reads a marker that always has the sheet on top', () => {
     const marks = [centred('S501', 200, 198, 8), centred('2', 200, 211, 8)];
     expect(on(setWith(marks, [{ cx: 200, cy: 200, r: 14 }]))).toEqual(['2/S501 found']);
@@ -337,6 +362,7 @@ describe('markers', () => {
   });
   it('does not take a weight for a reference', () => {
     expect(on(buildGraph([sheet(1, 'M1', [run('FIBROUS GLASS, UNTREATED 305 G/M2.', 50, 100)]), sheet(2, 'M2')]))).toEqual([]);
+    expect(on(buildGraph([sheet(1, 'A1', [run('LEGEND - SHEET A2/A3', 50, 100)]), sheet(2, 'A2'), sheet(3, 'A3')])).filter((c) => !c.startsWith('*'))).toEqual([]);
   });
   it('ignores the same two lines without a circle, such as a list of sheets', () => {
     expect(on(setWith([run('D5', 50, 100), run('D6', 50, 110)]))).toEqual([]);

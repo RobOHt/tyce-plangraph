@@ -45,6 +45,7 @@ export function buildGraph(raw: PageMarks[]): PlanGraph {
   });
   const real = callouts.filter((c) => c.kind !== 'bubble' || c.status === 'found' || !isSample(pageByNumber.get(c.page)!, c.boxes[0]!, body));
 
+  sheets = sheets.map((s) => { const blank = pageByNumber.get(s.page)!.blank ?? 0; return blank ? { ...s, blank } : s; });
   const drawings = drawingSheets(sheets);
   const named = new Set(real.map((c) => sheetKey(c.sheet)));
   const missing = new Set(real.filter((c) => c.status === 'no-sheet').map((c) => sheetKey(c.sheet)));

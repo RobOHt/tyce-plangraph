@@ -60,7 +60,7 @@ export function readSheets(pages: PageMarks[]): Sheet[] {
       else {
         const spot = best;
         const odd = p.runs
-          .filter((r) => /^[A-Z\d][A-Z\d.-]{0,6}$/i.test(r.str) && /\d/.test(r.str) && r.size > spot.size * 0.7 && Math.abs(r.cx / p.width - spot.nx) < 0.035 && Math.abs(r.cy / p.height - spot.ny) < 0.035)
+          .filter((r) => /^[A-Z\d][A-Z\d.-]{0,6}$/i.test(r.str) && /\d/.test(r.str) && !/^\d{5,}$/.test(r.str) && r.size > spot.size * 0.7 && Math.abs(r.cx / p.width - spot.nx) < 0.035 && Math.abs(r.cy / p.height - spot.ny) < 0.035)
           .sort((a, b) => b.size - a.size)[0];
         if (odd) number = odd.str;
       }
@@ -131,6 +131,11 @@ export class SheetIndex {
   /** True when some sheet in this set starts with the same letters. */
   sharesLetters(raw: string): boolean {
     return this.prefixes.has(sheetKey(raw).replace(/\d.*$/, ''));
+  }
+
+  /** True for a number that starts with the letter of a discipline, whatever comes after it. */
+  isDiscipline(raw: string): boolean {
+    return DISCIPLINES.has(sheetKey(raw).replace(/\d.*$/, ''));
   }
 
   /** True for a sheet in this set, or a number written the way this set writes its sheet numbers. */

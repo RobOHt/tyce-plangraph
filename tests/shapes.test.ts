@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { detailArea } from '../src/engine/areas';
 import { readShapes, type OpCodes } from '../src/engine/circles';
-import { blankMarkers, fill, hiddenRuns, openMarkers } from '../src/engine/read';
+import { blankMarkers, fill, hiddenRuns, openMarkers, withDividers } from '../src/engine/read';
 import { readSheetNames } from '../src/engine/outline';
 import { readRuns } from '../src/engine/text';
 import type { DetailTitle } from '../src/engine/types';
@@ -55,7 +55,9 @@ describe('circles', () => {
       path(ring(400, 80, 14)), across(400),
     ]), OPS);
     const text = { str: 'A1', cx: 200, cy: 74, len: 10, size: 8, angle: 0, box: { x: 195, y: 70, w: 10, h: 8 } };
-    expect(blankMarkers(found, lines, strokes, [text]).map((c) => Math.round(c.cx))).toEqual([100]);
+    const marks = withDividers(found, lines);
+    expect(marks.filter((c) => c.split).map((c) => Math.round(c.cx)).sort()).toEqual([100, 200, 400]);
+    expect(blankMarkers(marks, strokes, [text]).map((c) => Math.round(c.cx))).toEqual([100]);
   });
   it('tells a square from a circle, and leaves out other boxes and zigzags', async () => {
     const [c, ...more] = await circles([path([[0, 0], [30, 0], [30, 30], [0, 30], [0, 0]]), path([[100, 0], [140, 0], [140, 30], [100, 30], [100, 0]]), path([[0, 0], [5, 9], [10, 0], [15, 9], [20, 0], [25, 9]])]);
@@ -127,6 +129,12 @@ describe('text of a page', () => {
   it('reads every kind of hyphen and space as the plain one', async () => {
     const runs = await readRuns(page([{ str: 'A\u2010101', x: 100, y: 700, w: 30 }, { str: 'S\u2011102', x: 100, y: 600, w: 30 }, { str: 'SHEET\u00a0D5', x: 100, y: 500, w: 50 }]));
     expect(runs.map((r) => r.str)).toEqual(['A-101', 'S-102', 'SHEET D5']);
+  });
+  it('undoes the shift of a font that has lost its table of letters', async () => {
+    const shift = (s: string) => [...s].map((c) => String.fromCharCode(c.charCodeAt(0) - 29)).join('');
+    const items = [{ str: shift('12'), fontName: 'F1' }, { str: shift('A7.00'), fontName: 'F1' }, { str: 'PRO\u0001ECT DETAIL \u0010', fontName: 'F2' }].map((i, k) => ({ ...i, transform: [10, 0, 0, 10, 100, 700 - k * 100], width: 40 }));
+    const runs = await readRuns({ getViewport: () => ({ transform: [1, 0, 0, -1, 0, 792] }), getTextContent: async () => ({ items }) } as never);
+    expect(runs.map((r) => r.str)).toEqual(['12', 'A7.00', 'PRO\u0001ECT DETAIL \u0010']);
   });
   it('measures from the top left corner', async () => {
     const [r] = await readRuns(page([{ str: 'NOTE', x: 100, y: 700, w: 28 }]));

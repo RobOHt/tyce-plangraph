@@ -30,6 +30,8 @@ export interface Circle {
   /** Set for a square or a triangle, which some offices use as markers. `facing` is where one of its sides points, in radians. */
   corners?: 3 | 4;
   facing?: number;
+  /** A line runs through the middle, as in a marker with a number above a sheet. Height marks have two of those. */
+  split?: boolean;
   /** Not drawn at all: a number over a sheet number with an open arrow beside them, which some offices use as a marker. */
   open?: boolean;
 }
@@ -54,6 +56,8 @@ export interface Sheet {
   number: string | null;
   width: number;
   height: number;
+  /** Markers on it that can be seen and not read, because their lettering is drawn as lines. */
+  blank?: number;
 }
 
 /** The numbered title under a detail, section or elevation. */

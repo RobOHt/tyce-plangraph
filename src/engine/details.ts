@@ -75,11 +75,16 @@ function wholeName(line: TextRun, runs: TextRun[]): TextRun[] {
   return out;
 }
 
-const SCALE = /\bscale\b|\bn\.?t\.?s\b|not to scale|\d\s*"\s*=\s*\d|^\s*1\s*:\s*\d+/i;
+export const SCALE = /\bscale\b|\b[ée]chelle\b|\bn\.?t\.?s\b|not to scale|\d\s*"\s*=\s*\d|^\s*1\s*:\s*\d+/i;
 
 /** A scale printed just under or beside a name is what sets a title apart from a note. */
 export function hasScale(page: PageMarks, name: Box, size: number): boolean {
   return page.runs.some((r) => SCALE.test(r.str) && r.box.x < name.x + name.w + size * 4 && r.box.x + r.box.w > name.x - size * 4 && r.cy > name.y - size * 0.5 && r.cy < name.y + name.h + size * 2.6);
+}
+
+/** A scale right under a marker, where the name of a drawing would be. */
+export function scaleUnder(page: PageMarks, c: Circle): boolean {
+  return page.runs.some((r) => SCALE.test(r.str) && r.cy > c.cy + c.r && r.cy < c.cy + c.r * 2.3 && Math.abs(r.cx - c.cx) < c.r);
 }
 
 /** A marker that may belong to a name. */
@@ -137,6 +142,7 @@ function claimsOn(page: PageMarks, setBody: number, own: string | undefined, isS
     if (!marked && /^[A-Z]{2}$/.test(m.str)) continue;
     // A marker that names another sheet is a reference to that sheet, unless a scale shows it is a title.
     const elsewhere = ring && page.runs.some((r) => r !== m && isSheet(r.str) && key(r.str) !== own && Math.hypot(r.cx - ring.cx, r.cy - ring.cy) < ring.r);
+    const before = claims.length;
     for (const n of names) {
       if (n === m || !sameDirection(m, n)) continue;
       if (n.size < body * (marked ? 1.05 : 1.15)) continue;
@@ -156,6 +162,10 @@ function claimsOn(page: PageMarks, setBody: number, own: string | undefined, isS
       if (!looksLikeName(n.str) && !(ring && n.size >= body * 1.05 && (scaled || proven))) continue;
       claims.push({ page: page.page, mark: m, ring: marked, triangle, lines, gap: gap / reach, before: along < 0, scaled, size: n.size });
     }
+    // Some drawings have no name, only a scale under the marker.
+    if (ring && proven && claims.length === before && scaleUnder(page, ring)) {
+      claims.push({ page: page.page, mark: m, ring: true, triangle, lines: [m], gap: 9, before: false, scaled: true, size: m.size });
+    }
   }
   return claims;
 }
@@ -171,7 +181,7 @@ function inLegend(c: Claim, all: Claim[]): boolean {
 }
 
 /** Words at the same spot on most sheets are part of the title block, such as the name of the engineer. */
-function titleBlockText(pages: PageMarks[]): (p: PageMarks, r: TextRun) => boolean {
+function titleBlockText(pages: PageMarks[]): (p: PageMarks, r: TextRun, scaled: boolean) => boolean {
   const size = (p: PageMarks) => `${p.width.toFixed(0)}x${p.height.toFixed(0)}`;
   const spot = (p: PageMarks, r: TextRun) => `${size(p)}|${r.str}|${Math.round(r.cx / 8)}|${Math.round(r.cy / 8)}`;
   const sheets = new Map<string, number>(), seen = new Map<string, number>();
@@ -179,14 +189,24 @@ function titleBlockText(pages: PageMarks[]): (p: PageMarks, r: TextRun) => boole
     sheets.set(size(p), (sheets.get(size(p)) ?? 0) + 1);
     for (const k of new Set(p.runs.filter((r) => r.str.length > 3).map((r) => spot(p, r)))) seen.set(k, (seen.get(k) ?? 0) + 1);
   }
-  return (p, r) => { const n = seen.get(spot(p, r)) ?? 0; return n >= 4 && n > sheets.get(size(p))! * 0.5; };
+  return (p, r, scaled) => {
+    const n = seen.get(spot(p, r)) ?? 0, all = sheets.get(size(p))!;
+    // Plans of several floors can have the same name at the same spot, but those have a scale.
+    return (n >= 4 && n > all * 0.5) || (!scaled && n >= 3 && n > all * 0.2);
+  };
 }
 
 /** Reads the titles of a whole set, so that the habits of the set can settle the doubtful ones. */
 export function readTitles(pages: PageMarks[], ownOf: (page: number) => string | undefined, isSheet: (s: string) => boolean): DetailTitle[] {
   const setBody = bodySize(pages);
   const fixed = titleBlockText(pages);
-  const claims = pages.map((p) => claimsOn(p, setBody, ownOf(p.page), isSheet).filter((c) => !c.lines.some((l) => fixed(p, l))));
+  // A title block along the right edge is a column of its own, and the sheet's number stands in it.
+  const column = new Map(pages.map((p) => {
+    const own = ownOf(p.page);
+    const at = p.runs.filter((r) => own && r.str.toUpperCase().replace(/[\s-]/g, '') === own && r.cx > p.width * 0.85).sort((a, b) => b.size - a.size)[0];
+    return [p.page, at ? at.box.x - p.width * 0.01 : Infinity];
+  }));
+  const claims = pages.map((p) => claimsOn(p, setBody, ownOf(p.page), isSheet).filter((c) => !c.lines.some((l) => l !== c.mark && (l.box.x > column.get(p.page)! || fixed(p, l, c.scaled)))));
   // Some offices print the marker before the name and some after it, and a set keeps to one of the two.
   const clear = claims.flat().filter((c) => c.ring && c.scaled);
   const all = clear.length >= 5 ? clear : claims.flat().filter((c) => c.ring);
@@ -214,6 +234,6 @@ export function readTitles(pages: PageMarks[], ownOf: (page: number) => string |
     .filter((c) => c.scaled || !sure.some((o) => o !== c && o.page === c.page && idKey(o.mark.str) === idKey(c.mark.str) && best(o, c) < 0))
     .map((c) => {
       const nameBox = c.lines.map((l) => l.box).reduce(union);
-      return { page: c.page, id: c.mark.str, name: c.lines.map((l) => l.str).join(' '), box: union(c.mark.box, nameBox), nameBox, sure: c.ring || c.scaled };
+      return { page: c.page, id: c.mark.str, name: c.lines.filter((l) => l !== c.mark).map((l) => l.str).join(' '), box: union(c.mark.box, nameBox), nameBox, sure: c.ring || c.scaled };
     });
 }

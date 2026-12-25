@@ -1,4 +1,4 @@
-/** Lists circles with two lines of text that became neither a reference nor a title. Usage: npx vite-node scripts/gaps.ts set.pdf */
+/** Lists circles with two lines of text that became neither a reference nor a title. Usage: npm run gaps -- set.pdf */
 import { basename, dirname } from 'node:path';
 import { buildGraph } from '../src/engine/graph';
 import { readPage } from '../src/engine/read';

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { detailArea } from '../engine/areas';
-import { deadGroups, sheetName, verdict, whyNot } from '../engine/explain';
+import { deadGroups, join, sheetName, verdict, whyNot } from '../engine/explain';
 import { drawingSheets, sheetKey } from '../engine/sheets';
 import type { Box, Callout } from '../engine/types';
 import { Peek } from './Peek';
@@ -294,6 +294,7 @@ export function App() {
       })}
     </ul>
   );
+  const drawn = [...(graph?.silent ? [`on ${plural(graph.silent, 'sheet')}`] : []), ...((graph?.blank ?? 0) > 2 ? [`in ${graph!.blank} markers`] : [])];
   const via = place.via;
 
   return (
@@ -386,8 +387,7 @@ export function App() {
                   ? 'PlanGraph looks for a sheet number in the same corner of every sheet, and for notes and markers that name one.'
                   : `${plural(read, 'reference')} read on ${plural(drawings.size, 'sheet')}${set.took ? `${set.took >= 100 ? ` in ${(set.took / 1000).toFixed(1)} seconds` : ''}, in your browser` : ''}.`}
                 {count.unsure > 0 && ` ${count.unsure} could not be checked.`}
-                {graph.silent > 0 && ` On ${plural(graph.silent, 'sheet')} the lettering is drawn as lines, which cannot be read.`}
-                {graph.blank > 2 && ` ${graph.blank} markers could not be read, because the lettering in them is drawn as lines.`}
+                {drawn.length > 0 && ` The lettering ${join(drawn)} is drawn as lines, which cannot be read.`}
                 {graph.unread > graph.silent && ` ${plural(graph.unread - graph.silent, 'sheet')} ${graph.unread - graph.silent === 1 ? 'has' : 'have'} no number that can be read.`}
               </p>
             </div>

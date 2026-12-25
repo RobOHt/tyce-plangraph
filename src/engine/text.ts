@@ -74,14 +74,38 @@ export function sliceRun(run: TextRun, from: number, to: number): TextRun {
   };
 }
 
+/**
+ * Some files hold a font without the table that says which glyph is which letter. In most of those the codes are
+ * the letters moved down by 29, so that a "2" comes out as a control character. A font is taken for one of those
+ * when it has such characters and more of its text turns into letters and digits by moving them back up.
+ */
+function shiftedFonts(items: { str: string; fontName?: string }[]): Set<string | undefined> {
+  const all = new Map<string | undefined, { odd: boolean; plain: number; moved: number }>();
+  const plain = (s: string) => s.replace(/[^A-Za-z\d ]/g, '').length;
+  for (const { str, fontName } of items) {
+    const f = all.get(fontName) ?? { odd: false, plain: 0, moved: 0 };
+    // eslint-disable-next-line no-control-regex
+    f.odd ||= /[\x03-\x08\x0e-\x1f]/.test(str);
+    f.plain += plain(str);
+    f.moved += plain(unshift(str));
+    all.set(fontName, f);
+  }
+  return new Set([...all].filter(([, f]) => f.odd && f.moved > f.plain).map(([name]) => name));
+}
+
+export function unshift(s: string): string {
+  return s.replace(/[^\s]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 29));
+}
+
 export async function readRuns(page: PDFPageProxy): Promise<TextRun[]> {
   const viewport = page.getViewport({ scale: 1 });
   const content = await page.getTextContent();
   const runs: TextRun[] = [];
+  const shifted = shiftedFonts(content.items.flatMap((i) => ('str' in i ? [i] : [])));
   for (const item of content.items) {
     if (!('str' in item)) continue;
     // Some programs use a special hyphen, or a space that does not break.
-    const str = item.str.replace(/[\u2010-\u2012\u2212\u00ad]/g, '-').replace(/\u00a0/g, ' ');
+    const str = (shifted.has(item.fontName) ? unshift(item.str) : item.str).replace(/[\u2010-\u2012\u2212\u00ad]/g, '-').replace(/\u00a0/g, ' ');
     if (!str.trim()) continue;
     const m = multiply(viewport.transform, item.transform as number[]);
     const size = Math.hypot(m[2], m[3]) || Math.hypot(m[0], m[1]);
