@@ -100,7 +100,9 @@ function numbersFromTitles(pages: PageMarks[], sheets: Sheet[], titles: DetailTi
 
 /** "Section L of Sheet S1" can also mean the part of the notes that starts with "L." */
 function noteSection(page: PageMarks, id: string): { box: Box; name: string } | null {
-  const run = page.runs.find((r) => new RegExp(`^(?:section\\s+)?${id}\\s*[.):-]\\s*\\S*`, 'i').test(r.str) || (r.str === id && /^[A-Z]$/.test(id) && r.size > 0 && hasHeadingBeside(page, r.cx, r.cy, r.size)));
+  // A letter in a circle is a grid line.
+  const free = (r: { cx: number; cy: number }) => !page.circles.some((c) => Math.hypot(c.cx - r.cx, c.cy - r.cy) < c.r * 0.5);
+  const run = page.runs.find((r) => free(r) && (new RegExp(`^(?:section\\s+)?${id}\\s*[.):-]\\s*\\S*`, 'i').test(r.str) || (r.str === id && /^[A-Z]$/.test(id) && r.size > 0 && hasHeadingBeside(page, r.cx, r.cy, r.size))));
   return run ? { box: run.box, name: run.str } : null;
 }
 

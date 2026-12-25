@@ -34,6 +34,25 @@ export interface Line {
   turn: number;
 }
 
+/** Two strokes of the same length that meet in a point, which is how an open arrow is drawn. */
+export interface Tip {
+  x: number;
+  y: number;
+  /** Where it points, in radians. */
+  turn: number;
+  /** Length of one stroke. */
+  arm: number;
+}
+
+export interface Shapes {
+  circles: Circle[];
+  /** How many paths there are on the page. */
+  paths: number;
+  lines: Line[];
+  strokes: number[];
+  tips: Tip[];
+}
+
 interface Arc {
   cx: number;
   cy: number;
@@ -71,7 +90,7 @@ function fit(points: number[]): { cx: number; cy: number; r: number } | null {
  * Finds the circles, squares and triangles drawn on a sheet. CAD programs draw a circle as four curves, as many short lines, or
  * as separate pieces, so every piece that fits a circle is kept and pieces are added up afterwards.
  */
-export async function readShapes(page: PDFPageProxy, codes: OpCodes, minR = 5, maxR = 60): Promise<{ circles: Circle[]; paths: number; lines: Line[]; strokes: number[] }> {
+export async function readShapes(page: PDFPageProxy, codes: OpCodes, minR = 5, maxR = 60): Promise<Shapes> {
   const ops = await page.getOperatorList();
   let m = page.getViewport({ scale: 1 }).transform as unknown as Matrix;
   const stack: Matrix[] = [];
@@ -87,6 +106,14 @@ export async function readShapes(page: PDFPageProxy, codes: OpCodes, minR = 5, m
   // The middle of every small path, as x and y one after the other. Lettering that is drawn as lines is made of those.
   const strokes: number[] = [];
   const boxes: Circle[] = [];
+  // Short strokes by where they end, to find the ones that meet.
+  const ends = new Map<string, { x: number; y: number; dx: number; dy: number; len: number }[]>();
+  const meet = (x: number, y: number, dx: number, dy: number, len: number) => {
+    const k = `${Math.round(x * 2)},${Math.round(y * 2)}`;
+    const at = ends.get(k);
+    if (at) at.push({ x, y, dx, dy, len });
+    else ends.set(k, [{ x, y, dx, dy, len }]);
+  };
   const endChain = () => {
     if (chain.length >= 10) arcsAlong(chain, arcs, minR, maxR);
     box(chain, boxes, minR, maxR);
@@ -122,6 +149,10 @@ export async function readShapes(page: PDFPageProxy, codes: OpCodes, minR = 5, m
         const bx = m[0] * data[4]! + m[2] * data[5]! + m[4], by = m[1] * data[4]! + m[3] * data[5]! + m[5];
         const len = Math.hypot(bx - ax, by - ay);
         if (len > minR * 2 && len < maxR * 2) lines.push({ x: (ax + bx) / 2, y: (ay + by) / 2, len, turn: Math.atan2(by - ay, bx - ax) });
+        if (len > 5 && len < 32) {
+          meet(ax, ay, bx - ax, by - ay, len);
+          meet(bx, by, ax - bx, ay - by, len);
+        }
         if (len < 0.3 || len > maxR * 1.5) { endChain(); continue; }
         const n = chain.length;
         const near = (x: number, y: number) => n > 0 && Math.hypot(chain[n - 2]! - x, chain[n - 1]! - y) < 0.3;
@@ -136,6 +167,14 @@ export async function readShapes(page: PDFPageProxy, codes: OpCodes, minR = 5, m
         continue;
       }
       if (data.length < 9) continue;
+      if (data.length === 9 && data[0] === 0 && data[3] === 1 && data[6] === 1) {
+        const [ax, ay, bx, by, cx, cy] = [1, 4, 7].flatMap((q) => [m[0] * data[q]! + m[2] * data[q + 1]! + m[4], m[1] * data[q]! + m[3] * data[q + 1]! + m[5]]) as [number, number, number, number, number, number];
+        const a = Math.hypot(ax - bx, ay - by), c = Math.hypot(cx - bx, cy - by);
+        if (a > 5 && a < 32 && c > 5 && c < 32) {
+          meet(bx, by, ax - bx, ay - by, a);
+          meet(bx, by, cx - bx, cy - by, c);
+        }
+      }
       const k = Math.hypot(m[0], m[1]);
       if (mm) {
         const span = Math.max(mm[2]! - mm[0]!, mm[3]! - mm[1]!) * k;
@@ -145,13 +184,37 @@ export async function readShapes(page: PDFPageProxy, codes: OpCodes, minR = 5, m
     }
   }
   endChain();
+  const tips = tipsOf(ends);
   const circles = [...join(arcs), ...boxes].map((c) => {
     const pointers = solids
       .filter((p) => { const d = Math.hypot(p.x - c.cx, p.y - c.cy); return d > c.r * 0.8 && d < c.r * 1.5; })
       .map((p) => Math.atan2(p.y - c.cy, p.x - c.cx));
+    // An open arrow points straight away from the middle.
+    if (!c.corners) {
+      for (const t of tips) {
+        const d = Math.hypot(t.x - c.cx, t.y - c.cy), out = Math.atan2(t.y - c.cy, t.x - c.cx);
+        if (d > c.r * 1.15 && d < c.r * 1.75 && Math.cos(t.turn - out) > 0.97) pointers.push(out);
+      }
+    }
     return pointers.length ? { ...c, pointers } : c;
   });
-  return { circles, paths, lines, strokes };
+  return { circles, paths, lines, strokes, tips };
+}
+
+function tipsOf(ends: Map<string, { x: number; y: number; dx: number; dy: number; len: number }[]>): Tip[] {
+  const out: Tip[] = [];
+  for (const at of ends.values()) {
+    if (at.length < 2 || at.length > 4) continue;
+    for (let i = 0; i < at.length; i++) {
+      for (let j = i + 1; j < at.length; j++) {
+        const a = at[i]!, b = at[j]!;
+        const cos = (a.dx * b.dx + a.dy * b.dy) / (a.len * b.len);
+        if (Math.abs(a.len - b.len) > a.len * 0.1 || cos < -0.65 || cos > 0.6) continue;
+        out.push({ x: a.x, y: a.y, turn: Math.atan2(-(a.dy / a.len + b.dy / b.len), -(a.dx / a.len + b.dx / b.len)), arm: a.len });
+      }
+    }
+  }
+  return out;
 }
 
 /** Finds the stretches of a line that run along a circle. */

@@ -17,12 +17,12 @@ export type Verdict = 'found' | 'dead' | 'unsure';
 /**
  * Calling a reference dead is a claim about somebody's drawings, so it needs two things. A sheet is only missing
  * when every drawing in the file has a number that could be read, the file is not part of a larger set, and the
- * set's own list of sheets does not name it. A detail is only missing when others could be read on its sheet.
+ * set's own list of sheets does not name it. A detail is only missing when others could be read on its sheet for certain.
  */
 export function verdict(graph: PlanGraph, c: Callout): Verdict {
   if (c.status === 'found') return 'found';
   if (c.status === 'no-sheet') return graph.unread > 0 || graph.part || graph.listed.includes(sheetKey(c.sheet)) ? 'unsure' : 'dead';
-  return graph.titles.some((t) => t.page === c.target?.page) ? 'dead' : 'unsure';
+  return graph.titles.some((t) => t.page === c.target?.page && t.sure) ? 'dead' : 'unsure';
 }
 
 /** Plain words for why a reference leads nowhere, or why that cannot be told. */
@@ -35,7 +35,7 @@ export function whyNot(graph: PlanGraph, c: Callout): string {
   }
   if (c.status === 'found' || !c.target) return '';
   const name = sheetName(graph, c.target.page);
-  const ids = [...new Set(graph.titles.filter((t) => t.page === c.target!.page).map((t) => t.id))].sort(byId);
+  const ids = [...new Set(graph.titles.filter((t) => t.page === c.target!.page && t.sure).map((t) => t.id))].sort(byId);
   if (ids.length === 0) return `No numbered details could be read on ${name}.`;
   if (ids.length === 1) return `${name} has one detail, number ${ids[0]}.`;
   return `${name} has details ${join(ids)}.`;

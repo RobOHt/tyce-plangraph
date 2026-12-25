@@ -115,13 +115,16 @@ function claimsOn(page: PageMarks, setBody: number, own: string | undefined, isS
     // "N" beside a street name is a north arrow.
     if (m.str === 'N') continue;
     const around = (c: Circle) => Math.hypot(m.cx - c.cx, m.cy - c.cy) < c.r * 0.75 && c.r > m.size * 0.55 && c.r < m.size * 3.2;
-    const ring = page.circles.find((c) => !c.corners && around(c));
+    const ring = page.circles.find((c) => !c.corners && !c.open && around(c));
     const triangle = !ring && page.circles.some((c) => c.corners === 3 && around(c));
     // The sheet's own number under it in the circle proves that a marker belongs to a drawing on this sheet.
-    const proven = !!ring && inside(ring, page.runs).some((r) => r !== m && key(r.str) === own && relative(m, r).up < 0);
+    const names201 = (s: string) => key(s) === own || (/^\d{3}$/.test(s) && !!own && own.replace(/^[A-Z]+/, '') === s);
+    const proven = !!ring && inside(ring, page.runs).some((r) => r !== m && names201(r.str) && relative(m, r).up < 0);
     // The sheet's own number in the title block has the sheet's name beside it. Only when a circle holds it twice
     // is it a drawing, such as drawing A1 on sheet A1.
     if ((key(m.str) === own || !DETAIL_ID.test(m.str)) && !proven) continue;
+    // "A08" under a "5" is the sheet and not the drawing, also when the number of this sheet is not known.
+    if (ring && isSheet(m.str) && !proven && inside(ring, page.runs).some((r) => r !== m && DETAIL_ID.test(r.str) && sameDirection(m, r) && relative(m, r).up > m.size * 0.5)) continue;
     // Some sets print the marker as a box: the detail's number, and the sheet's own number right under it.
     const boxed = !ring && own !== undefined && page.runs.some((r) => {
       if (key(r.str) !== own || !sameDirection(m, r)) return false;
@@ -145,10 +148,11 @@ function claimsOn(page: PageMarks, setBody: number, own: string | undefined, isS
       // or the number of one room would take the name of the next.
       if (Math.abs(up) > reach * (marked ? 1.9 : 1)) continue;
       const gap = Math.abs(along) - n.len / 2 - Math.max(m.len / 2, ring?.r ?? 0);
-      if (gap < -0.3 * reach || gap > reach * 4) continue;
+      // Some offices put the marker at the far end of the line under the name.
+      if (gap < -0.3 * reach || gap > reach * (proven ? 40 : 4)) continue;
       const lines = wholeName(n, page.runs);
       const scaled = hasScale(page, lines.map((l) => l.box).reduce(union), n.size);
-      if (elsewhere && !scaled) continue;
+      if ((elsewhere || gap > reach * 4) && !scaled) continue;
       if (!looksLikeName(n.str) && !(ring && n.size >= body * 1.05 && (scaled || proven))) continue;
       claims.push({ page: page.page, mark: m, ring: marked, triangle, lines, gap: gap / reach, before: along < 0, scaled, size: n.size });
     }
@@ -166,10 +170,23 @@ function inLegend(c: Claim, all: Claim[]): boolean {
   return steps.length >= 2 && steps[0]! < 3.5 && steps[1]! < 7;
 }
 
+/** Words at the same spot on most sheets are part of the title block, such as the name of the engineer. */
+function titleBlockText(pages: PageMarks[]): (p: PageMarks, r: TextRun) => boolean {
+  const size = (p: PageMarks) => `${p.width.toFixed(0)}x${p.height.toFixed(0)}`;
+  const spot = (p: PageMarks, r: TextRun) => `${size(p)}|${r.str}|${Math.round(r.cx / 8)}|${Math.round(r.cy / 8)}`;
+  const sheets = new Map<string, number>(), seen = new Map<string, number>();
+  for (const p of pages) {
+    sheets.set(size(p), (sheets.get(size(p)) ?? 0) + 1);
+    for (const k of new Set(p.runs.filter((r) => r.str.length > 3).map((r) => spot(p, r)))) seen.set(k, (seen.get(k) ?? 0) + 1);
+  }
+  return (p, r) => { const n = seen.get(spot(p, r)) ?? 0; return n >= 4 && n > sheets.get(size(p))! * 0.5; };
+}
+
 /** Reads the titles of a whole set, so that the habits of the set can settle the doubtful ones. */
 export function readTitles(pages: PageMarks[], ownOf: (page: number) => string | undefined, isSheet: (s: string) => boolean): DetailTitle[] {
   const setBody = bodySize(pages);
-  const claims = pages.map((p) => claimsOn(p, setBody, ownOf(p.page), isSheet));
+  const fixed = titleBlockText(pages);
+  const claims = pages.map((p) => claimsOn(p, setBody, ownOf(p.page), isSheet).filter((c) => !c.lines.some((l) => fixed(p, l))));
   // Some offices print the marker before the name and some after it, and a set keeps to one of the two.
   const clear = claims.flat().filter((c) => c.ring && c.scaled);
   const all = clear.length >= 5 ? clear : claims.flat().filter((c) => c.ring);
@@ -197,6 +214,6 @@ export function readTitles(pages: PageMarks[], ownOf: (page: number) => string |
     .filter((c) => c.scaled || !sure.some((o) => o !== c && o.page === c.page && idKey(o.mark.str) === idKey(c.mark.str) && best(o, c) < 0))
     .map((c) => {
       const nameBox = c.lines.map((l) => l.box).reduce(union);
-      return { page: c.page, id: c.mark.str, name: c.lines.map((l) => l.str).join(' '), box: union(c.mark.box, nameBox), nameBox };
+      return { page: c.page, id: c.mark.str, name: c.lines.map((l) => l.str).join(' '), box: union(c.mark.box, nameBox), nameBox, sure: c.ring || c.scaled };
     });
 }

@@ -30,6 +30,8 @@ export interface Circle {
   /** Set for a square or a triangle, which some offices use as markers. `facing` is where one of its sides points, in radians. */
   corners?: 3 | 4;
   facing?: number;
+  /** Not drawn at all: a number over a sheet number with an open arrow beside them, which some offices use as a marker. */
+  open?: boolean;
 }
 
 /** Everything read from one page before any meaning is given to it. */
@@ -64,6 +66,8 @@ export interface DetailTitle {
   /** Marker and name together. */
   box: Box;
   nameBox: Box;
+  /** A circle or a scale shows that it is a title. Without either it may be a line of a table. */
+  sure: boolean;
 }
 
 export type CalloutKind =

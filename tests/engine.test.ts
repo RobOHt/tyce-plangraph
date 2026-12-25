@@ -188,6 +188,21 @@ describe('titles beside markers', () => {
     const g = buildGraph([sheet(1, 'A-101', [run('SEE SCHEDULE 2/A-501', 50, 100)]), sheet(2, 'A-501', [centred('2', 100, 400, 8), centred('A-501', 100, 409, 7), run('FOOTING SCHEDULE', 118, 402, 10)])]);
     expect(on(g)).toEqual(['2/A501 found']);
   });
+  it('finds the name at the far end of a title line, when the marker names its own sheet', () => {
+    const b = bubble('3', ['A-102'], 420, 400);
+    const g = buildGraph([sheet(1, 'A-101', [run('SEE 3/A-102', 50, 100)]), sheet(2, 'A-102', [...b.runs, run('IMAGING ROOM PLAN', 100, 396, 11), run('1:50', 100, 410, 7)], b.circles)]);
+    expect(g.titles.map((t) => `${t.id} ${t.name}`)).toEqual(['3 IMAGING ROOM PLAN']);
+  });
+  it('leaves out names that belong to the title block', () => {
+    const grid = () => ({ runs: [centred('2', 1050, 300, 10), run('BSA ENGINEERING LTD', 1064, 300, 12)], circles: [{ cx: 1050, cy: 297, r: 9 }] });
+    const g = buildGraph(['A-101', 'A-102', 'A-103', 'A-104', 'A-105'].map((n, i) => sheet(i + 1, n, grid().runs, grid().circles)));
+    expect(g.titles).toEqual([]);
+  });
+  it('does not claim that a detail is missing when the only titles may be lines of a table', () => {
+    const g = buildGraph([sheet(1, 'A-101', [run('SEE 3/A-102', 50, 100)]), sheet(2, 'A-102', [run('1', 100, 400, 12), run('ISSUED FOR TENDER', 112, 400, 12)])]);
+    expect(g.titles).toHaveLength(1);
+    expect(verdict(g, g.callouts[0]!)).toBe('unsure');
+  });
   it('does not read a north arrow as a title', () => {
     const n = title('N', 'MAIN STREET', 100, 400);
     expect(buildGraph([sheet(1, 'A-101', n.runs, n.circles)]).titles).toEqual([]);
@@ -274,6 +289,10 @@ describe('markers', () => {
     const dashes = [centred('-', 200, 198, 9), centred('-', 200, 209, 7)];
     expect(on(setWith([...b.runs, ...dashes, ...dashes, ...dashes, ...dashes], b.circles))).toEqual(['2/S501 found']);
   });
+  it('adds the letter when an office leaves it out', () => {
+    const b = bubble('2', ['102'], 200, 200), t = title('2', 'WALL SECTION', 100, 400), tag = bubble('2', ['105'], 400, 200);
+    expect(on(buildGraph([sheet(1, 'A-101', [...b.runs, ...tag.runs], [...b.circles, ...tag.circles]), sheet(2, 'A-102', t.runs, t.circles)]))).toEqual(['2/A102 found']);
+  });
   it('reads a marker that always has the sheet on top', () => {
     const marks = [centred('S501', 200, 198, 8), centred('2', 200, 211, 8)];
     expect(on(setWith(marks, [{ cx: 200, cy: 200, r: 14 }]))).toEqual(['2/S501 found']);
@@ -315,6 +334,9 @@ describe('markers', () => {
     const g = setWith([...b.runs, run('ELEVATION', 218, 199, 11), run('SCALE: 1/2" = 1\'-0"', 218, 211, 7)], b.circles);
     expect(on(g)).toEqual(['*/S501 found']);
     expect(g.titles.filter((t) => t.page === 1).map((t) => t.id)).toEqual(['3']);
+  });
+  it('does not take a weight for a reference', () => {
+    expect(on(buildGraph([sheet(1, 'M1', [run('FIBROUS GLASS, UNTREATED 305 G/M2.', 50, 100)]), sheet(2, 'M2')]))).toEqual([]);
   });
   it('ignores the same two lines without a circle, such as a list of sheets', () => {
     expect(on(setWith([run('D5', 50, 100), run('D6', 50, 110)]))).toEqual([]);

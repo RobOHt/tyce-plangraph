@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { detailArea } from '../src/engine/areas';
 import { readShapes, type OpCodes } from '../src/engine/circles';
-import { blankMarkers } from '../src/engine/read';
+import { blankMarkers, fill, hiddenRuns, openMarkers } from '../src/engine/read';
 import { readSheetNames } from '../src/engine/outline';
 import { readRuns } from '../src/engine/text';
 import type { DetailTitle } from '../src/engine/types';
@@ -85,6 +85,40 @@ describe('circles', () => {
   });
 });
 
+describe('comments that AutoCAD leaves on lettering it draws as lines', () => {
+  it('places one line, and reads upwards when the box is higher than it is wide', () => {
+    const [r, ...more] = hiddenRuns('SEE DETAIL 7/E2', { x: 100, y: 50, w: 125, h: 21 });
+    expect(more).toEqual([]);
+    expect([r!.size, r!.cx, r!.cy].map(Math.round)).toEqual([14, 163, 61]);
+    expect(hiddenRuns('SEE DETAIL 7/E2', { x: 100, y: 50, w: 21, h: 125 })[0]!.angle).toBeCloseTo(-Math.PI / 2);
+    expect(hiddenRuns('7', { x: 0, y: 0, w: 12, h: 21 })).toHaveLength(1);
+  });
+  it('shares out the words over lines of the lengths that are drawn', () => {
+    expect(fill('5. CONCRETE CURB TRANSITION AS PER DETAIL 10 ON DRAWING C5. 6. PROVIDE NEW MEDIAN'.split(' '), [480, 110, 220])).toEqual(['5. CONCRETE CURB TRANSITION AS PER DETAIL 10 ON', 'DRAWING C5.', '6. PROVIDE NEW MEDIAN']);
+    // The second line is drawn a little long, and the indent still shows where the next item starts.
+    expect(fill('1. NEW GATE ON DRAWING C5. 2. NEW CURB AS PER DETAIL 6'.split(' '), [150, 120, 270], [false, true, false])).toEqual(['1. NEW GATE ON', 'DRAWING C5.', '2. NEW CURB AS PER DETAIL 6']);
+  });
+  it('works out where the lines of a paragraph end', () => {
+    // Three lines of lettering 10 high: 21 for the first and 16.5 for each one after it.
+    const lines = hiddenRuns('REFER TO DETAIL 8 ON DRAWING C5 FOR REINFORCING. SLOPE CONCRETE RAMP', { x: 0, y: 0, w: 215, h: 54 });
+    expect(lines.map((l) => l.str)).toEqual(['REFER TO DETAIL 8 ON', 'DRAWING C5 FOR REINFORCING.', 'SLOPE CONCRETE RAMP']);
+    expect(lines[1]!.cy - lines[0]!.cy).toBeCloseTo(16.5, 1);
+  });
+});
+
+describe('markers without a circle', () => {
+  const at = (str: string, cx: number, cy: number) => ({ str, cx, cy, len: str.length * 5, size: 9, angle: 0, box: { x: cx - 10, y: cy - 5, w: 20, h: 10 } });
+  it('takes a number over a sheet number when an open arrow stands beside them', async () => {
+    const { tips } = await readShapes(pageWith([path([[118, 91], [126, 102]]), path([[126, 102], [118, 113]])]), OPS);
+    expect(tips).toHaveLength(1);
+    expect(tips[0]!.turn).toBeCloseTo(0, 2);
+    const pair = [at('1', 106, 97), at('A3.0', 106, 108)];
+    expect(openMarkers(tips, pair)).toHaveLength(1);
+    expect(openMarkers([], pair)).toHaveLength(0);
+    expect(openMarkers(tips, [at('1', 106, 80), at('A3.0', 106, 108)])).toHaveLength(0);
+  });
+});
+
 describe('text of a page', () => {
   const page = (items: { str: string; x: number; y: number; w: number }[]) => ({
     getViewport: () => ({ transform: [1, 0, 0, -1, 0, 792] }),
@@ -103,7 +137,7 @@ describe('text of a page', () => {
 });
 
 describe('the picture on the card', () => {
-  const at = (id: string, x: number, y: number, w = 160): DetailTitle => ({ page: 1, id, name: id, box: { x, y, w, h: 16 }, nameBox: { x, y, w, h: 16 } });
+  const at = (id: string, x: number, y: number, w = 160): DetailTitle => ({ page: 1, id, name: id, box: { x, y, w, h: 16 }, nameBox: { x, y, w, h: 16 }, sure: true });
   const size = { width: 1224, height: 792 };
   it('runs up to the row above and across to the next title', () => {
     const all = [at('1', 90, 380), at('2', 370, 380), at('3', 650, 380), at('4', 90, 740), at('5', 370, 740)];

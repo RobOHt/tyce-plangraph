@@ -33,6 +33,7 @@ const SLASHED = new RegExp(String.raw`(?<![\w/.\-])()(${ID}(?:${AND}${ID})*)\s?/
 const REVERSED = new RegExp(String.raw`(?<![\w/.\-])(${NUM})\s?/\s?(${ID})(?![\w/"'])`, 'g');
 /** "See Sheet S3", "Sheets D1 - D6", "Sheet D3 and/or Sheet D3.1". */
 const SHEETS = new RegExp(String.raw`\b${SHEET}\s+(${NUM}(?:${AND}(?:${SHEET}\s+)?${NUM})*)(?![\w/])`, 'gi');
+const NUMBERED = new RegExp(String.raw`\b(?:drawings?|sheets?|dwgs?\.?)\s+(\d{3}-\d{1,2})(?![\w/.-])`, 'gi');
 /** "SEE A-412", "REFERENCE P-501", "ALSO SEE M-603 AND P-602", without the word sheet. */
 const CUED = new RegExp(String.raw`\b(see|refer(?:ence)?(?:\s+to)?|ref\.?|per|on)\s+(${NUM}(?:${AND}${NUM})*)(?![\w/])`, 'gi');
 
@@ -52,6 +53,8 @@ export function readWritten(page: PageMarks, index: SheetIndex): RawCallout[] {
         if (here ? own === undefined : !index.looksLikeSheet(m[3]!) && !meant()) continue;
         const ids = [...m[2]!.matchAll(new RegExp(String.raw`(?<![A-Za-z\d])${ID}(?![A-Za-z\d])`, 'gi'))];
         if (ids.length === 0) continue;
+        // "305 G/M2" is a weight.
+        if (re === SLASHED && /^[A-Z]$/.test(ids[0]![0]) && /\d\s*$/.test(p.text.slice(0, m.index))) continue;
         // "C2/C3" and "W1/W2" are two types of the same thing, not a detail on a sheet.
         if (re === SLASHED && !here && index.pageOf(m[3]!) === undefined && shapeOf(ids[0]![0].toUpperCase()) === shapeOf(sheetKey(m[3]!))) continue;
         used.push([m.index, end]);
@@ -101,12 +104,16 @@ export function readWritten(page: PageMarks, index: SheetIndex): RawCallout[] {
       const listAt = m.index + m[0].length - m[1]!.length;
       for (const s of m[1]!.matchAll(numbers)) {
         const from = listAt + s.index;
+        // "TITLE SHEET" at the end of one line of a list and "A1.0 - PLANS" at the start of the next.
+        if (p.parts.some((q) => q.at === from && from > 0) && /^\s+[-–—]\s/.test(p.text.slice(from + s[0].length))) continue;
         // "Sheet S4-ex" for the sheet numbered S4ex.
         const more = /^-?[A-Za-z]{1,3}(?!\w)/.exec(p.text.slice(from + s[0].length))?.[0] ?? '';
         const name = more && index.has(s[0] + more) ? s[0] + more : s[0];
         if (index.looksLikeSheet(name)) sheetOnly(from, name);
       }
     }
+    // "Refer to drawing 600-2". Without a letter only the word in front of it tells that it is a sheet.
+    for (const m of p.text.matchAll(NUMBERED)) sheetOnly(m.index + m[0].length - m[1]!.length, m[1]!);
     for (const m of p.text.matchAll(CUED)) {
       const listAt = m.index + m[0].length - m[2]!.length;
       // "Per D1" and "on S1" can mean many things, so those need a number that only a sheet would have.
@@ -121,8 +128,11 @@ export function readWritten(page: PageMarks, index: SheetIndex): RawCallout[] {
 }
 
 /** Splits "S101S303", which is two cells of one marker read as a single run. */
-function sheetCells(run: TextRun, index: SheetIndex): TextRun[] {
+function sheetCells(run: TextRun, index: SheetIndex, own?: string): TextRun[] {
   if (SHEET_NUMBER.test(run.str) && index.looksLikeSheet(run.str)) return [run];
+  // Some offices leave out the letter: 201 on an A sheet is A-201.
+  const letters = own?.match(/^[A-Z]+/)?.[0];
+  if (letters && /^\d{3}$/.test(run.str) && index.has(letters + run.str)) return [{ ...run, str: letters + run.str }];
   for (let i = 2; i < run.str.length - 1; i++) {
     const a = run.str.slice(0, i).trim();
     const b = run.str.slice(i).trim();
@@ -147,8 +157,8 @@ export function readBubbles(page: PageMarks, index: SheetIndex, titles: DetailTi
     if (c.corners === 3 || c.r < 6 || c.r > 48 || seen.some((s) => Math.hypot(s.cx - c.cx, s.cy - c.cy) < c.r)) continue;
     const runs = inside(c, page.runs);
     if (runs.length < 1 || runs.length > 6) continue;
-    const cells = runs.flatMap((r) => sheetCells(r, index));
-    if (cells.length === 0) continue;
+    const cells = runs.flatMap((r) => sheetCells(r, index, runs.length === 2 && !c.corners ? own : undefined));
+    if (cells.length === 0 || (c.open && !cells.some((r) => index.has(r.str)))) continue;
     // "D1" over "A3" can be two sheet numbers by the look of them. The sheet is the one below.
     const first = cells.reduce((a, b) => (sameDirection(a, b) && relative(a, b).up < -a.size * 0.3 ? b : a));
     const middle = relative(first, c);
@@ -215,7 +225,7 @@ function outside(c: Circle, sheet: TextRun, runs: TextRun[]): TextRun[] {
     const middle = relative(sheet, c);
     const dx = Math.abs(along - middle.along), dy = Math.abs(up - middle.up);
     const far = Math.max(dx - r.len / 2, dy - r.size / 2);
-    if (far < c.r * 0.95 || far > c.r * 1.9 || Math.min(dx, dy) > c.r * 0.45) return false;
+    if (far < c.r * 0.95 || far > c.r * 2.1 || Math.min(dx, dy) > c.r * 0.45) return false;
     // The number sits at the tip of a solid pointer. A wall or room tag nearby has none.
     const at = Math.atan2(r.cy - c.cy, r.cx - c.cx);
     return (c.pointers ?? []).some((p) => Math.abs(Math.atan2(Math.sin(p - at), Math.cos(p - at))) < 0.6);
