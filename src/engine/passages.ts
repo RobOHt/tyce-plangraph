@@ -1,4 +1,4 @@
-import { relative, sameDirection, union } from './details';
+import { relative, sameDirection } from './details';
 import { sliceRun } from './text';
 import type { Box, TextRun } from './types';
 
@@ -11,20 +11,43 @@ export interface Passage {
 /** Distance from the middle of the run back to its first letter, along the baseline. */
 const startOf = (a: TextRun, b: TextRun) => relative(a, b).along - b.len / 2 + a.len / 2;
 
+const CELL = 24;
+
+/** Runs by place, so the line below is looked for nearby and not among everything on the sheet. */
+function placed(runs: TextRun[], at: (r: TextRun) => [number, number]): (x: number, y: number, reach: number) => TextRun[] {
+  const grid = new Map<string, TextRun[]>();
+  for (const r of runs) {
+    const [x, y] = at(r);
+    const k = `${Math.floor(x / CELL)},${Math.floor(y / CELL)}`;
+    const cell = grid.get(k);
+    if (cell) cell.push(r);
+    else grid.set(k, [r]);
+  }
+  return (x, y, reach) => {
+    const out: TextRun[] = [];
+    for (let i = Math.floor((x - reach) / CELL); i <= Math.floor((x + reach) / CELL); i++)
+      for (let j = Math.floor((y - reach) / CELL); j <= Math.floor((y + reach) / CELL); j++) out.push(...(grid.get(`${i},${j}`) ?? []));
+    return out;
+  };
+}
+
 export function readPassages(runs: TextRun[]): Passage[] {
   // The line below: same lettering, one line down, and lined up on the left or on the middle.
+  const first = (r: TextRun): [number, number] => [r.cx - (Math.cos(r.angle) * r.len) / 2, r.cy - (Math.sin(r.angle) * r.len) / 2];
+  const byStart = placed(runs, first);
+  const byMiddle = placed(runs, (r) => [r.cx, r.cy]);
   const below = new Map<TextRun, TextRun>();
   const taken = new Set<TextRun>();
-  const byRow = [...runs].sort((a, b) => a.cy - b.cy);
   for (const a of runs) {
     let best: { run: TextRun; drop: number } | null = null;
-    for (const b of byRow) {
+    const [x, y] = first(a);
+    for (const b of new Set([...byStart(x, y, a.size * 2.9), ...byMiddle(a.cx, a.cy, a.size * 2.2)])) {
       if (a === b || Math.abs(b.size - a.size) > a.size * 0.08 || !sameDirection(a, b)) continue;
       const r = relative(a, b);
       const drop = -r.up;
       if (drop < a.size * 0.85 || drop > a.size * 1.75) continue;
       if (Math.abs(startOf(a, b)) > a.size * 2.2 && Math.abs(r.along) > a.size * 1.2) continue;
-      if (!best || drop < best.drop) best = { run: b, drop };
+      if (!best || drop < best.drop || (drop === best.drop && b.cx < best.run.cx)) best = { run: b, drop };
     }
     if (best && !taken.has(best.run)) {
       below.set(a, best.run);
@@ -63,4 +86,3 @@ export function lineAt(p: Passage, from: number, to: number): string {
   return lines.join(' ');
 }
 
-export { union };

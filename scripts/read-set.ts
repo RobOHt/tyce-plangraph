@@ -10,7 +10,7 @@ export async function readSet(path: string): Promise<{ graph: PlanGraph; names: 
   const pages = [];
   for (let i = 1; i <= doc.numPages; i++) pages.push(await readPage(doc, i, pdfjs.OPS as never));
   const out = { graph: buildGraph(pages), names: await readSheetNames(doc) };
-  await doc.destroy();
+  await doc.loadingTask.destroy();
   return out;
 }
 

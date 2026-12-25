@@ -14,8 +14,9 @@ export function detailArea(t: DetailTitle, all: DetailTitle[], page: Pick<PageMa
   for (const o of all) {
     if (o === t || o.page !== t.page) continue;
     if (Math.abs(o.box.y - t.box.y) < row && o.box.x > t.box.x + 30) right = Math.min(right, o.box.x - 10);
-    const overlaps = o.box.x < right && o.box.x + Math.max(o.box.w, 120) > left;
-    if (overlaps && o.box.y + o.box.h < t.box.y - 40) top = Math.max(top, o.box.y + o.box.h + 14);
+    // Only a title in the same column ends the drawing. One further right belongs to the next column.
+    const column = Math.abs(o.box.x - t.box.x) < width * 0.08 || (o.box.x < t.box.x && o.box.x + o.box.w > t.box.x + 20);
+    if (column && o.box.y + o.box.h < t.box.y - 40) top = Math.max(top, o.box.y + o.box.h + 14);
   }
   return { x: left, y: top, w: Math.max(80, right - left), h: Math.max(60, bottom - top) };
 }

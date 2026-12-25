@@ -69,6 +69,23 @@ export function readSheets(pages: PageMarks[]): Sheet[] {
   });
 }
 
+/** The sheet numbers printed in the set's own list of sheets. Empty when it has none that can be read. */
+export function readSheetList(pages: PageMarks[], index: SheetIndex): Set<string> {
+  const heading = /\b(?:sheet|drawing)\s+(?:index|list)\b|\b(?:list|index)\s+of\s+(?:sheets|drawings)\b/i;
+  let best = new Set<string>();
+  for (const p of pages) {
+    if (!p.runs.some((r) => heading.test(r.str))) continue;
+    const keys = new Set<string>();
+    for (const r of p.runs) {
+      const m = new RegExp(`^(${SHEET_PATTERN})(?:\\s|$)`).exec(r.str);
+      if (m && index.looksLikeSheet(m[1]!)) keys.add(sheetKey(m[1]!));
+    }
+    if (keys.size > best.size) best = keys;
+  }
+  const known = [...best].filter((k) => index.has(k)).length;
+  return best.size >= 5 && known >= 3 ? best : new Set();
+}
+
 /** Letters become "A" and digits become "9", so "S-501" and "E101" both read "A999". */
 export function shapeOf(key: string): string {
   return key.replace(/[A-Z]/g, 'A').replace(/\d/g, '9');
@@ -103,6 +120,10 @@ export class SheetIndex {
     return undefined;
   }
 
+  has(raw: string): boolean {
+    return this.pageOf(raw) !== undefined;
+  }
+
   keyOfPage(page: number): string | undefined {
     return this.numbers.get(page);
   }
@@ -128,3 +149,41 @@ const DISCIPLINES = new Set([
   'AD', 'AS', 'AE', 'AI', 'AF', 'AG', 'SB', 'SF', 'SS', 'SD', 'CD', 'CG', 'CS', 'CU', 'CP', 'LP', 'LS', 'LI',
   'ME', 'MH', 'MP', 'MD', 'MS', 'PL', 'PP', 'PD', 'EL', 'EP', 'EG', 'ED', 'ES', 'EY', 'FA', 'FX', 'FP', 'TN', 'TC', 'TS', 'GI', 'GC',
 ]);
+
+/**
+ * Letters and numbers along the border divide a sheet into zones. They sit in the same spot on every sheet,
+ * sometimes right on top of a marker, and are never part of the drawing.
+ */
+export function withoutZones(pages: PageMarks[]): PageMarks[] {
+  if (pages.length < 4) return pages;
+  const spot = (r: TextRun, p: PageMarks, dx = 0, dy = 0) => `${r.str}|${p.width.toFixed(0)}x${p.height.toFixed(0)}|${Math.round(r.cx / 6) + dx}|${Math.round(r.cy / 6) + dy}`;
+  const zone = /^(?:[A-Z]|\d{1,2})$/;
+  const seen = new Map<string, Set<number>>();
+  const sizes = new Map<string, number>();
+  for (const p of pages) {
+    const size = `${p.width.toFixed(0)}x${p.height.toFixed(0)}`;
+    sizes.set(size, (sizes.get(size) ?? 0) + 1);
+    for (const r of p.runs) {
+      if (!zone.test(r.str)) continue;
+      const k = spot(r, p);
+      seen.set(k, (seen.get(k) ?? new Set()).add(p.page));
+    }
+  }
+  return pages.map((p) => {
+    const same = sizes.get(`${p.width.toFixed(0)}x${p.height.toFixed(0)}`)!;
+    if (same < 4) return p;
+    const isZone = (r: TextRun) => {
+      if (!zone.test(r.str)) return false;
+      const on = new Set<number>();
+      for (const dx of [-1, 0, 1]) for (const dy of [-1, 0, 1]) for (const n of seen.get(spot(r, p, dx, dy)) ?? []) on.add(n);
+      return on.size > same / 2;
+    };
+    return { ...p, runs: p.runs.filter((r) => !isZone(r)) };
+  });
+}
+
+/** Pages as large as the drawings, so a report wrapped around the set does not count. */
+export function drawingSheets(sheets: Sheet[]): Sheet[] {
+  const largest = Math.max(0, ...sheets.map((s) => s.width * s.height));
+  return sheets.filter((s) => s.width * s.height > largest * 0.85);
+}

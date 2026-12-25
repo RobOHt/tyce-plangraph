@@ -71,6 +71,14 @@ describe('written references', () => {
     expect(on(g)).toEqual(['2/S501 found']);
     expect(g.callouts[0]!.boxes).toHaveLength(2);
   });
+  it('follows a note that names a sheet without the word sheet', () => {
+    const g = setWith([run('REFERENCE S-501 FOR BRACING', 50, 100), run('ALSO SEE S-509 AND D6', 50, 130), run('WELDED PER D5', 50, 160)]);
+    expect(on(g)).toEqual(['*/S501 found', '*/S509 no-sheet', '*/D6 found']);
+  });
+  it('finds S4ex when the note says Sheet S4-ex', () => {
+    const g = buildGraph([sheet(1, 'S1', [run('SEE SHEET S4-ex FOR AN EXAMPLE', 50, 100)]), sheet(2, 'S4'), sheet(3, 'S4ex')]);
+    expect(g.callouts.map((c) => [c.sheet, c.target!.page])).toEqual([['S4-ex', 3]]);
+  });
   it('reads the sheet first when it is written that way', () => {
     expect(on(setWith([run('SEE "EAVE DETAIL" S-501/2 FOR FLASHING', 50, 100)]))).toEqual(['2/S501 found']);
   });
@@ -115,7 +123,29 @@ describe('titles', () => {
   });
 });
 
+describe('border', () => {
+  it('leaves out zone letters, even when one is printed over a marker', () => {
+    const zone = () => ['A', 'B', 'C'].map((z, i) => run(z, 40, 200 + i * 150, 9));
+    const b = bubble('A1', ['S-501'], 43, 352);
+    const t = title('A1', 'LONGITUDINAL SECTION', 100, 400);
+    const pages = [sheet(1, 'S-101', [...b.runs, ...zone()], b.circles), sheet(2, 'S-501', [...t.runs, ...zone()], t.circles), sheet(3, 'S-502', zone()), sheet(4, 'S-503', zone())];
+    expect(on(buildGraph(pages))).toEqual(['A1/S501 found']);
+  });
+});
+
 describe('trust', () => {
+  it('does not call sheets missing when the file is part of a larger set', () => {
+    const notes = ['SEE 1/A-502', 'SEE 2/A-503', 'SEE 3/A-504', 'SEE 4/A-505', 'SEE 5/S-501'].map((t, i) => run(t, 50, 100 + i * 30));
+    const g = buildGraph([sheet(1, 'A-101', notes), sheet(2, 'A-102'), sheet(3, 'S-101')]);
+    expect(g.part).toBe(true);
+    expect(new Set(g.callouts.map((c) => verdict(g, c)))).toEqual(new Set(['unsure']));
+  });
+  it('says when a missing sheet is in the set\'s own list of sheets', () => {
+    const list = ['A-101', 'A-102', 'A-501', 'A-502', 'S-101'].map((n, i) => run(n, 500, 100 + i * 14));
+    const g = buildGraph([sheet(1, 'A-101', [run('SHEET INDEX', 500, 80, 12), ...list, run('SEE 1/A-502 AND 2/A-509', 50, 100)]), sheet(2, 'A-102'), sheet(3, 'A-501'), sheet(4, 'S-101')]);
+    expect(g.listed).toEqual(['A502']);
+    expect(g.callouts.map((c) => `${c.sheet} ${verdict(g, c)}`)).toEqual(['A-502 unsure', 'A-509 dead']);
+  });
   it('does not call a sheet missing while some drawings have no number that can be read', () => {
     const note = run('SEE 1/S-502 FOR FRAMING', 50, 100);
     const whole = buildGraph([sheet(1, 'A-101', [note]), sheet(2, 'S-501')]);
@@ -139,7 +169,48 @@ describe('trust', () => {
   });
 });
 
+describe('titles beside markers', () => {
+  it('does not take a marker beside some capitals for the title of a drawing', () => {
+    // 1 over A-503 points to a sheet. "UNDERSIDE OF" is a height mark next to it, not a name.
+    const b = bubble('1', ['S-501'], 200, 200), t = title('1', 'SILL DETAIL', 100, 400), stray = bubble('1', ['A-101'], 700, 250);
+    const g = buildGraph([sheet(1, 'A-101', b.runs, b.circles), sheet(2, 'S-501', [...stray.runs, run('UNDERSIDE OF', 722, 250, 11), ...t.runs], [...stray.circles, ...t.circles])]);
+    expect(g.callouts.filter((c) => c.page === 1).map((c) => c.target!.name)).toEqual(['SILL DETAIL']);
+  });
+  it('gives each name to one marker, on the side the set prints them', () => {
+    const one = title('1', 'RAMP MODULE', 100, 400), two = title('2', 'PLANTER MODULE', 206, 400);
+    const g = buildGraph([sheet(1, 'A-101', [run('SEE 1/A-501 AND 2/A-501', 50, 100)]), sheet(2, 'A-501', [...one.runs, ...two.runs], [...one.circles, ...two.circles])]);
+    expect(g.callouts.map((c) => c.target!.name)).toEqual(['RAMP MODULE', 'PLANTER MODULE']);
+  });
+  it('accepts a boxed marker, a number over the sheet\'s own number', () => {
+    const g = buildGraph([sheet(1, 'A-101', [run('SEE SCHEDULE 2/A-501', 50, 100)]), sheet(2, 'A-501', [centred('2', 100, 400, 8), centred('A-501', 100, 409, 7), run('FOOTING SCHEDULE', 118, 402, 10)])]);
+    expect(on(g)).toEqual(['2/A501 found']);
+  });
+  it('does not read a north arrow as a title', () => {
+    const n = title('N', 'MAIN STREET', 100, 400);
+    expect(buildGraph([sheet(1, 'A-101', n.runs, n.circles)]).titles).toEqual([]);
+  });
+  it('takes the sheet number from its titles when the title block cannot be read', () => {
+    const t = (n: string, id: string, x: number) => { const b = bubble(id, [n], x, 300); return { runs: [...b.runs, run('WALL SECTION', x + 18, 300, 10), run('1:50', x + 18, 312, 7)], circles: b.circles }; };
+    const full = (n: string, page: number) => { const a = t(n, '1', 100), b = t(n, '2', 500); return sheet(page, n, [...a.runs, ...b.runs], [...a.circles, ...b.circles]); };
+    const a = t('A-503', '1', 100), b = t('A-503', '2', 500);
+    const g = buildGraph([full('A-501', 1), full('A-502', 2), page(3, [run('ALL WORK TO MEET THE CODE', 900, 60), ...a.runs, ...b.runs], [...a.circles, ...b.circles])]);
+    expect(g.sheets.map((s) => s.number)).toEqual(['A-501', 'A-502', 'A-503']);
+  });
+});
+
 describe('markers', () => {
+  it('uses the numbers at the pointers when only a tag is inside', () => {
+    const marks = [run('S-501', 200, 208, 7), run('F1', 212, 199, 7), run('1', 209, 178, 8), run('2', 236, 206, 8)];
+    expect(on(setWith(marks, [{ cx: 210, cy: 202, r: 14, pointers: [-Math.PI / 2, 0] }]))).toEqual(['1/S501 found', '2/S501 found']);
+  });
+  it('is not misled by a tag printed over the middle of a marker', () => {
+    const b = bubble('2', ['S-501'], 200, 200, 16);
+    expect(on(setWith([run('9', 198, 204, 6), ...b.runs], b.circles))).toEqual(['2/S501 found']);
+  });
+  it('treats A-1 and A1 as the same detail', () => {
+    const t = title('A-1', 'LIGHTING PLAN', 100, 400);
+    expect(on(buildGraph([sheet(1, 'E-101', [run('SEE A1/E-102', 50, 100)]), sheet(2, 'E-102', t.runs, t.circles)]))).toEqual(['A1/E102 found']);
+  });
   it('reads detail over sheet inside a circle', () => {
     const b = bubble('2', ['S-501'], 200, 200);
     expect(on(setWith(b.runs, b.circles))).toEqual(['2/S501 found']);

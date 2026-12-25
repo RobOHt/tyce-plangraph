@@ -1,31 +1,43 @@
 import { readBubbles, readWritten, type RawCallout } from './callouts';
-import { bodySize, readTitles } from './details';
-import { readSheets, SheetIndex } from './sheets';
+import { bodySize, DETAIL_ID, idKey, inside, readTitles, relative } from './details';
+import { drawingSheets, readSheetList, readSheets, SHEET_NUMBER, SheetIndex, sheetKey, withoutZones } from './sheets';
+import { withoutCovered } from './text';
 import type { Box, Callout, DetailTitle, PageMarks, PlanGraph, Sheet } from './types';
 
-export function buildGraph(pages: PageMarks[]): PlanGraph {
-  const sheets = readSheets(pages);
-  const index = new SheetIndex(sheets);
+const titlesOf = (pages: PageMarks[], index: SheetIndex) =>
+  readTitles(pages, (n) => index.keyOfPage(n), (s) => SHEET_NUMBER.test(s) && index.looksLikeSheet(s));
+
+export function buildGraph(raw: PageMarks[]): PlanGraph {
+  // Zone letters go first, or one printed over a marker would count as its replacement.
+  const pages = withoutZones(raw).map((p) => ({ ...p, runs: withoutCovered(p.runs) }));
+  let sheets = readSheets(pages);
+  let index = new SheetIndex(sheets);
+  let titles = titlesOf(pages, index);
+  const more = numbersFromTitles(pages, sheets, titles, index);
+  if (more.size > 0) {
+    sheets = sheets.map((s) => (more.has(s.page) ? { ...s, number: more.get(s.page)! } : s));
+    index = new SheetIndex(sheets);
+    titles = titlesOf(pages, index);
+  }
   const body = bodySize(pages);
-  const titles = pages.flatMap((p) => readTitles(p, body));
   const titlesByPage = new Map<number, DetailTitle[]>();
   for (const t of titles) titlesByPage.set(t.page, [...(titlesByPage.get(t.page) ?? []), t]);
   const pageByNumber = new Map(pages.map((p) => [p.page, p]));
 
-  const raw: RawCallout[] = pages.flatMap((p) => [
+  const found: RawCallout[] = pages.flatMap((p) => [
     ...readBubbles(p, index, titlesByPage.get(p.page) ?? []),
     ...readWritten(p, index),
   ]);
 
-  const callouts: Callout[] = raw.map(({ word, ...c }, i) => {
+  const callouts: Callout[] = found.map(({ word, ...c }, i) => {
     const page = index.pageOf(c.sheet);
     const base = { ...c, id: `c${i}` };
     if (page === undefined) return { ...base, status: 'no-sheet', target: null };
     if (c.detail === null) return { ...base, status: 'found', target: { page, box: null, name: '' } };
-    const id = c.detail.toUpperCase();
+    const id = idKey(c.detail);
     const there = titlesByPage.get(page) ?? [];
     // "Detail 1" also stands for a pair drawn as 1A and 1B.
-    const title = there.find((t) => t.id.toUpperCase() === id) ?? (/^\d+$/.test(id) ? there.find((t) => new RegExp(`^${id}[A-Z]$`, 'i').test(t.id)) : undefined);
+    const title = there.find((t) => idKey(t.id) === id) ?? (/^\d+$/.test(id) ? there.find((t) => new RegExp(`^${id}[A-Z]$`, 'i').test(t.id)) : undefined);
     if (title) return { ...base, status: 'found', target: { page, box: title.box, name: title.name } };
     const note = word?.startsWith('sect') ? noteSection(pageByNumber.get(page)!, id) : null;
     if (note) return { ...base, status: 'found', target: { page, box: note.box, name: note.name } };
@@ -34,13 +46,57 @@ export function buildGraph(pages: PageMarks[]): PlanGraph {
   // The key to the symbols shows sample markers such as 1 over A101. They are not meant to lead anywhere.
   const keys = new Set(pages.filter((p) => p.runs.some((r) => /\bsymbols?\b/i.test(r.str) && r.size > body * 1.15)).map((p) => p.page));
   const real = callouts.filter((c) => !(c.kind === 'bubble' && c.status !== 'found' && keys.has(c.page)));
-  return { unread: unreadDrawings(sheets), sheets, titles, callouts: real };
+
+  const drawings = drawingSheets(sheets);
+  const named = new Set(real.map((c) => sheetKey(c.sheet)));
+  const missing = new Set(real.filter((c) => c.status === 'no-sheet').map((c) => sheetKey(c.sheet)));
+  const list = readSheetList(pages, index);
+  return {
+    unread: drawings.filter((s) => !s.number).length,
+    silent: drawings.filter((s) => { const p = pageByNumber.get(s.page)!; return p.runs.length < 12 && (p.paths ?? 0) > 1500; }).length,
+    part: missing.size > 0 && (drawings.length === 1 || (missing.size >= 4 && missing.size > named.size * 0.25)),
+    listed: [...missing].filter((k) => list.has(k)),
+    sheets,
+    titles,
+    callouts: real,
+  };
 }
 
-/** Looks only at pages as large as the drawings, so a report wrapped around the set does not count. */
-function unreadDrawings(sheets: Sheet[]): number {
-  const largest = Math.max(0, ...sheets.map((s) => s.width * s.height));
-  return sheets.filter((s) => s.width * s.height > largest * 0.85 && !s.number).length;
+/**
+ * Some title blocks are drawn as lines, so the sheet's number cannot be read there. In many sets every title
+ * repeats it, though: detail 2 on A3.1 is marked 2 over A3.1. That is used when the sheets that can be read
+ * show it is the habit of the set, and when all titles on the sheet agree.
+ */
+function numbersFromTitles(pages: PageMarks[], sheets: Sheet[], titles: DetailTitle[], index: SheetIndex): Map<number, string> {
+  const out = new Map<number, string>();
+  const cells = new Map<number, string[]>();
+  for (const p of pages) {
+    for (const t of titles) {
+      if (t.page !== p.page) continue;
+      for (const c of p.circles) {
+        if (c.cx < t.box.x - c.r || c.cx > t.box.x + t.box.w + c.r || c.cy < t.box.y - c.r || c.cy > t.box.y + t.box.h + c.r) continue;
+        const runs = inside(c, p.runs);
+        const top = runs.find((r) => DETAIL_ID.test(r.str) && idKey(r.str) === idKey(t.id));
+        const low = runs.find((r) => r !== top && SHEET_NUMBER.test(r.str) && top && relative(top, r).up < 0);
+        if (low) {
+          cells.set(p.page, [...(cells.get(p.page) ?? []), low.str]);
+          break;
+        }
+      }
+    }
+  }
+  let same = 0, other = 0;
+  for (const [page, list] of cells) {
+    const own = index.keyOfPage(page);
+    if (own) for (const s of list) { if (sheetKey(s) === own) same++; else other++; }
+  }
+  if (same < 2 || other > same * 0.25) return out;
+  for (const s of drawingSheets(sheets)) {
+    const list = cells.get(s.page);
+    if (s.number || !list?.length || new Set(list.map(sheetKey)).size !== 1) continue;
+    if (!index.has(list[0]!) && ![...out.values()].some((v) => sheetKey(v) === sheetKey(list[0]!))) out.set(s.page, list[0]!);
+  }
+  return out;
 }
 
 /** "Section L of Sheet S1" can also mean the part of the notes that starts with "L." */

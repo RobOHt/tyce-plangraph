@@ -1,3 +1,4 @@
+import { sheetKey } from './sheets';
 import type { Callout, PlanGraph } from './types';
 
 export function join(words: string[]): string {
@@ -14,19 +15,24 @@ const byId = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true 
 export type Verdict = 'found' | 'dead' | 'unsure';
 
 /**
- * A missing sheet is only certain when every drawing in the file has a number that could be read, and a
- * missing detail only when some details could be read on the sheet it names.
+ * Calling a reference dead is a claim about somebody's drawings, so it needs two things. A sheet is only missing
+ * when every drawing in the file has a number that could be read, the file is not part of a larger set, and the
+ * set's own list of sheets does not name it. A detail is only missing when others could be read on its sheet.
  */
 export function verdict(graph: PlanGraph, c: Callout): Verdict {
   if (c.status === 'found') return 'found';
-  if (c.status === 'no-sheet') return graph.unread > 0 ? 'unsure' : 'dead';
+  if (c.status === 'no-sheet') return graph.unread > 0 || graph.part || graph.listed.includes(sheetKey(c.sheet)) ? 'unsure' : 'dead';
   return graph.titles.some((t) => t.page === c.target?.page) ? 'dead' : 'unsure';
 }
 
-/** Plain words for why a reference leads nowhere. */
+/** Plain words for why a reference leads nowhere, or why that cannot be told. */
 export function whyNot(graph: PlanGraph, c: Callout): string {
-  if (c.status === 'no-sheet' && graph.unread > 0) return `Sheet ${c.sheet} was not found, but ${graph.unread === 1 ? 'one drawing' : `${graph.unread} drawings`} in this file have no number that can be read.`.replace('one drawing in this file have', 'one drawing in this file has');
-  if (c.status === 'no-sheet') return `There is no sheet ${c.sheet} in this set.`;
+  if (c.status === 'no-sheet') {
+    if (graph.listed.includes(sheetKey(c.sheet))) return `${c.sheet} is in the set's own list of sheets and not in this file.`;
+    if (graph.part) return `${c.sheet} is not in this file, which looks like part of a larger set.`;
+    if (graph.unread > 0) return `${c.sheet} was not found, but ${graph.unread === 1 ? 'one drawing in this file has' : `${graph.unread} drawings in this file have`} no number that can be read.`;
+    return `There is no sheet ${c.sheet} in this file.`;
+  }
   if (c.status === 'found' || !c.target) return '';
   const name = sheetName(graph, c.target.page);
   const ids = [...new Set(graph.titles.filter((t) => t.page === c.target!.page).map((t) => t.id))].sort(byId);

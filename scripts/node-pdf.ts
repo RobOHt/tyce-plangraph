@@ -11,6 +11,8 @@ export async function openPdf(path: string): Promise<PDFDocumentProxy> {
     standardFontDataUrl: `${base}standard_fonts/`,
     cMapUrl: `${base}cmaps/`,
     cMapPacked: true,
+    iccUrl: `${base}iccs/`,
+    wasmUrl: `${base}wasm/`,
   }).promise as unknown as Promise<PDFDocumentProxy>;
 }
 export { pdfjs };

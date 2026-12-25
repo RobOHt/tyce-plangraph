@@ -27,6 +27,8 @@ export interface Circle {
   r: number;
   /** Directions, in radians, in which something solid sticks out of the circle, such as an arrowhead. */
   pointers?: number[];
+  /** Really a square, a diamond or a hexagon. Some offices draw elevation marks that way. */
+  square?: boolean;
 }
 
 /** Everything read from one page before any meaning is given to it. */
@@ -37,6 +39,8 @@ export interface PageMarks {
   height: number;
   runs: TextRun[];
   circles: Circle[];
+  /** How many paths are drawn on the page. Many paths and hardly any text means the lettering is drawn as lines. */
+  paths?: number;
 }
 
 export interface Sheet {
@@ -91,8 +95,14 @@ export interface Callout {
 }
 
 export interface PlanGraph {
-  /** Drawings whose own number could not be read, for example because the text is drawn as lines. */
+  /** Drawings whose own number could not be read. */
   unread: number;
+  /** Drawings with next to no text, because their lettering is drawn as lines or is part of a picture. */
+  silent: number;
+  /** True when so many of the sheets it names are missing that the file must be part of a larger set. */
+  part: boolean;
+  /** Sheets that are in the set's own list of sheets and not in the file. */
+  listed: string[];
   sheets: Sheet[];
   titles: DetailTitle[];
   callouts: Callout[];

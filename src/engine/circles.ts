@@ -1,7 +1,6 @@
 import type { PDFPageProxy } from 'pdfjs-dist';
 import type { Circle } from './types';
 
-
 type Matrix = [number, number, number, number, number, number];
 
 const mul = (m: Matrix, n: ArrayLike<number>): Matrix => [
@@ -33,6 +32,8 @@ interface Arc {
   r: number;
   /** Which of 24 slices of the circle this piece covers. */
   slices: number;
+  /** The same with long steps counted too, which is how the corners of a square go round. */
+  corners: number;
 }
 
 /** Fits a circle to points that should lie on one, and returns null when they do not. */
@@ -64,7 +65,7 @@ function fit(points: number[]): { cx: number; cy: number; r: number } | null {
  * Finds the circles drawn on a sheet. CAD programs draw one as four curves, as many short lines, or
  * as separate pieces, so every piece that fits a circle is kept and pieces are added up afterwards.
  */
-export async function readCircles(page: PDFPageProxy, codes: OpCodes, minR = 5, maxR = 60): Promise<Circle[]> {
+export async function readShapes(page: PDFPageProxy, codes: OpCodes, minR = 5, maxR = 60): Promise<{ circles: Circle[]; paths: number }> {
   const ops = await page.getOperatorList();
   let m = page.getViewport({ scale: 1 }).transform as unknown as Matrix;
   const stack: Matrix[] = [];
@@ -74,6 +75,7 @@ export async function readCircles(page: PDFPageProxy, codes: OpCodes, minR = 5, 
   // Small solid shapes, which is how the arrowhead on a marker is drawn.
   const solids: { x: number; y: number }[] = [];
   const solid = new Set([codes.fill, codes.eoFill, codes.fillStroke, codes.eoFillStroke]);
+  let paths = 0;
   const endChain = () => {
     if (chain.length >= 10) arcsAlong(chain, arcs, minR, maxR);
     chain = [];
@@ -90,6 +92,7 @@ export async function readCircles(page: PDFPageProxy, codes: OpCodes, minR = 5, 
       if (args?.[0]) m = mul(m, args[0]);
     } else if (fn === codes.paintFormXObjectEnd) m = stack.pop() ?? m;
     else if (fn === codes.constructPath) {
+      paths++;
       const data = args?.[1]?.[0] as ArrayLike<number> | undefined;
       const mm = args?.[2] as ArrayLike<number> | undefined;
       if (!data) continue;
@@ -120,12 +123,13 @@ export async function readCircles(page: PDFPageProxy, codes: OpCodes, minR = 5, 
     }
   }
   endChain();
-  return join(arcs).map((c) => {
+  const circles = join(arcs).map((c) => {
     const pointers = solids
       .filter((p) => { const d = Math.hypot(p.x - c.cx, p.y - c.cy); return d > c.r * 0.8 && d < c.r * 1.5; })
       .map((p) => Math.atan2(p.y - c.cy, p.x - c.cx));
     return pointers.length ? { ...c, pointers } : c;
   });
+  return { circles, paths };
 }
 
 /** Finds the stretches of a line that run along a circle. */
@@ -142,7 +146,7 @@ function arcsAlong(pts: number[], arcs: Arc[], minR: number, maxR: number): void
       c = next;
       end++;
     }
-    arcs.push({ ...c, slices: cover(pts.slice(i * 2, end * 2), c) });
+    arcs.push({ ...c, ...cover(pts.slice(i * 2, end * 2), c) });
     i = end - 1;
   }
 }
@@ -154,7 +158,7 @@ function collect(data: ArrayLike<number>, m: Matrix, arcs: Arc[], minR: number, 
   const flush = () => {
     if (pts.length >= 10) {
       const c = fit(pts);
-      if (c && c.r >= minR && c.r <= maxR) arcs.push({ ...c, slices: cover(pts, c) });
+      if (c && c.r >= minR && c.r <= maxR) arcs.push({ ...c, ...cover(pts, c) });
     }
     pts = [];
   };
@@ -188,19 +192,22 @@ function collect(data: ArrayLike<number>, m: Matrix, arcs: Arc[], minR: number, 
 
 const SLICES = 24;
 
-function cover(pts: number[], c: { cx: number; cy: number }): number {
-  let bits = 0;
-  const slice = (px: number, py: number) => Math.floor(((Math.atan2(py - c.cy, px - c.cx) / (2 * Math.PI) + 1) % 1) * SLICES);
+/** The slices a line passes through. The corners of a square lie on a circle too, so long steps are kept apart. */
+function cover(pts: number[], c: { cx: number; cy: number }): Pick<Arc, 'slices' | 'corners'> {
+  let slices = 0, corners = 0;
+  const turn = (px: number, py: number) => (Math.atan2(py - c.cy, px - c.cx) / (2 * Math.PI) + 1) % 1;
   for (let i = 0; i + 3 < pts.length; i += 2) {
-    const a = slice(pts[i]!, pts[i + 1]!);
-    const b = slice(pts[i + 2]!, pts[i + 3]!);
+    const from = turn(pts[i]!, pts[i + 1]!), to = turn(pts[i + 2]!, pts[i + 3]!);
+    const apart = Math.abs(from - to), long = Math.min(apart, 1 - apart) > 0.13;
+    const a = Math.floor(from * SLICES), b = Math.floor(to * SLICES);
     const step = (b - a + SLICES) % SLICES <= SLICES / 2 ? 1 : -1;
     for (let s = a, n = 0; n <= SLICES / 2; s = (s + step + SLICES) % SLICES, n++) {
-      bits |= 1 << s;
+      corners |= 1 << s;
+      if (!long) slices |= 1 << s;
       if (s === b) break;
     }
   }
-  return bits;
+  return { slices, corners };
 }
 
 /** Adds up pieces that share a centre and radius. Two thirds of the way round counts as a circle. */
@@ -213,8 +220,10 @@ function join(arcs: Arc[]): Circle[] {
     for (let dx = -1; dx <= 1 && !hit; dx++)
       for (let dy = -1; dy <= 1 && !hit; dy++)
         hit = grid.get(`${gx + dx},${gy + dy}`)?.find((g) => Math.hypot(g.cx - a.cx, g.cy - a.cy) < 1.2 && Math.abs(g.r - a.r) < 1.2);
-    if (hit) hit.slices |= a.slices;
-    else {
+    if (hit) {
+      hit.slices |= a.slices;
+      hit.corners |= a.corners;
+    } else {
       const g = { ...a };
       groups.push(g);
       const key = `${gx},${gy}`;
@@ -222,5 +231,6 @@ function join(arcs: Arc[]): Circle[] {
     }
   }
   const bitCount = (n: number) => { let c = 0; while (n) { n &= n - 1; c++; } return c; };
-  return groups.filter((g) => bitCount(g.slices) >= 16).map(({ cx, cy, r }) => ({ cx, cy, r }));
+  const round = (bits: number) => bitCount(bits) >= 16;
+  return groups.filter((g) => round(g.corners)).map(({ cx, cy, r, slices }) => (round(slices) ? { cx, cy, r } : { cx, cy, r, square: true }));
 }

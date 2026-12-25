@@ -162,3 +162,25 @@ export function joinRuns(runs: TextRun[]): TextRun[] {
   // Keep the order of painting, because what is printed later covers what is under it.
   return out.sort((a, b) => a.order - b.order).map((o) => o.run);
 }
+
+/** A letter or number with a later one printed right on top of it was replaced by the later one. */
+export function withoutCovered(runs: TextRun[]): TextRun[] {
+  const short = runs.map((r, i) => ({ r, i })).filter(({ r }) => r.str.length <= 7 && !/\s/.test(r.str));
+  const at = new Map<string, { r: TextRun; i: number }[]>();
+  const cell = (v: number) => Math.floor(v / 12);
+  for (const s of short) {
+    const k = `${cell(s.r.cx)},${cell(s.r.cy)}`;
+    at.set(k, [...(at.get(k) ?? []), s]);
+  }
+  const covered = new Set<number>();
+  for (const { r, i } of short) {
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (const o of at.get(`${cell(r.cx) + dx},${cell(r.cy) + dy}`) ?? []) {
+          if (o.i > i && Math.abs(o.r.size - r.size) < r.size * 0.2 && Math.abs(o.r.cx - r.cx) < Math.min(o.r.len, r.len) * 0.6 && Math.abs(o.r.cy - r.cy) < r.size * 0.4 && Math.abs(o.r.angle - r.angle) < 0.1) covered.add(i);
+        }
+      }
+    }
+  }
+  return runs.filter((_, i) => !covered.has(i));
+}

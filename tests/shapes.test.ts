@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest';
+import { detailArea } from '../src/engine/areas';
+import { readShapes, type OpCodes } from '../src/engine/circles';
+import { readSheetNames } from '../src/engine/outline';
+import { readRuns } from '../src/engine/text';
+import type { DetailTitle } from '../src/engine/types';
+
+const OPS: OpCodes = { save: 1, restore: 2, transform: 3, constructPath: 4, fill: 5, eoFill: 6, fillStroke: 7, eoFillStroke: 8, paintFormXObjectBegin: 9, paintFormXObjectEnd: 10 };
+const STROKE = 20;
+
+type Op = [number, unknown[]];
+/** A path the way pdf.js hands it over: what to do with it, its points, and its box. */
+const path = (points: [number, number][], how = STROKE): Op => {
+  const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
+  return [OPS.constructPath, [how, [points.flatMap(([x, y], i) => [i ? 1 : 0, x, y])], [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]]];
+};
+const ring = (cx: number, cy: number, r: number, from = 0, to = 1, n = 24): [number, number][] =>
+  Array.from({ length: Math.round(n * (to - from)) + 1 }, (_, i) => { const a = 2 * Math.PI * (from + i / n); return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; });
+const pageWith = (ops: Op[]) => ({
+  getOperatorList: async () => ({ fnArray: ops.map((o) => o[0]), argsArray: ops.map((o) => o[1]) }),
+  getViewport: () => ({ transform: [1, 0, 0, 1, 0, 0] }),
+}) as never;
+const circles = async (ops: Op[]) => (await readShapes(pageWith(ops), OPS)).circles;
+
+describe('circles', () => {
+  it('finds one drawn as a single line', async () => {
+    const [c] = await circles([path(ring(100, 80, 14))]);
+    expect(c!.cx).toBeCloseTo(100, 1);
+    expect(c!.cy).toBeCloseTo(80, 1);
+    expect(c!.r).toBeCloseTo(14, 1);
+  });
+  it('finds one drawn as separate strokes, one after the other', async () => {
+    const pts = ring(100, 80, 14);
+    expect(await circles(pts.slice(1).map((p, i) => path([pts[i]!, p])))).toHaveLength(1);
+  });
+  it('adds up two halves, and does not take a half or a door swing for a circle', async () => {
+    expect(await circles([path(ring(100, 80, 14, 0, 0.5)), path(ring(100, 80, 14, 0.5, 1))])).toHaveLength(1);
+    expect(await circles([path(ring(100, 80, 14, 0, 0.5))])).toHaveLength(0);
+    expect(await circles([path(ring(100, 80, 30, 0, 0.25))])).toHaveLength(0);
+  });
+  it('marks a square as one and leaves out a zigzag', async () => {
+    const [c, ...more] = await circles([path([[0, 0], [30, 0], [30, 30], [0, 30], [0, 0]]), path([[0, 0], [5, 9], [10, 0], [15, 9], [20, 0], [25, 9]])]);
+    expect(c!.square).toBe(true);
+    expect(more).toEqual([]);
+    expect((await circles([path(ring(100, 80, 14, 0, 1, 12))]))[0]!.square).toBeUndefined();
+  });
+  it('puts it in the right place inside a group that is moved and scaled', async () => {
+    const [c] = await circles([[OPS.save, []], [OPS.transform, [2, 0, 0, 2, 50, 10]], [OPS.paintFormXObjectBegin, [[1, 0, 0, 1, 5, 5]]], path(ring(20, 20, 7)), [OPS.paintFormXObjectEnd, []], [OPS.restore, []], path(ring(300, 300, 9))]);
+    expect([c!.cx, c!.cy, c!.r].map(Math.round)).toEqual([100, 60, 14]);
+  });
+  it('notes which way a solid arrowhead points', async () => {
+    const [c] = await circles([path(ring(100, 80, 14)), path([[92, 66], [108, 66], [100, 58]], OPS.fill)]);
+    expect(c!.pointers).toHaveLength(1);
+    expect(c!.pointers![0]).toBeCloseTo(-Math.PI / 2, 1);
+  });
+});
+
+describe('text of a page', () => {
+  const page = (items: { str: string; x: number; y: number; w: number }[]) => ({
+    getViewport: () => ({ transform: [1, 0, 0, -1, 0, 792] }),
+    getTextContent: async () => ({ items: items.map((i) => ({ str: i.str, transform: [10, 0, 0, 10, i.x, i.y], width: i.w })) }),
+  }) as never;
+  it('reads every kind of hyphen and space as the plain one', async () => {
+    const runs = await readRuns(page([{ str: 'A\u2010101', x: 100, y: 700, w: 30 }, { str: 'S\u2011102', x: 100, y: 600, w: 30 }, { str: 'SHEET\u00a0D5', x: 100, y: 500, w: 50 }]));
+    expect(runs.map((r) => r.str)).toEqual(['A-101', 'S-102', 'SHEET D5']);
+  });
+  it('measures from the top left corner', async () => {
+    const [r] = await readRuns(page([{ str: 'NOTE', x: 100, y: 700, w: 28 }]));
+    expect(r!.box.x).toBeCloseTo(100, 0);
+    expect(r!.cy).toBeGreaterThan(84);
+    expect(r!.cy).toBeLessThan(92);
+  });
+});
+
+describe('the picture on the card', () => {
+  const at = (id: string, x: number, y: number, w = 160): DetailTitle => ({ page: 1, id, name: id, box: { x, y, w, h: 16 }, nameBox: { x, y, w, h: 16 } });
+  const size = { width: 1224, height: 792 };
+  it('runs up to the row above and across to the next title', () => {
+    const all = [at('1', 90, 380), at('2', 370, 380), at('3', 650, 380), at('4', 90, 740), at('5', 370, 740)];
+    const a = detailArea(all[3]!, all, size);
+    expect(a.y).toBeGreaterThan(395);
+    expect(a.y).toBeLessThan(420);
+    expect(a.x + a.w).toBeLessThan(370);
+    expect(a.y + a.h).toBeGreaterThan(756);
+  });
+  it('is not cut off by a title in the next column', () => {
+    const all = [at('1', 90, 740, 100), at('2', 520, 600)];
+    expect(detailArea(all[0]!, all, size).y).toBeLessThan(400);
+  });
+});
+
+describe('bookmarks', () => {
+  it('gives sheet names by number, at any depth', async () => {
+    const doc = { getOutline: async () => [{ title: 'Plan Set', items: [{ title: 'D8 - Structural Details', items: [] }, { title: 'A-501  WALL  SECTIONS', items: [] }, { title: 'Back Cover', items: [] }] }] } as never;
+    expect(await readSheetNames(doc)).toEqual({ D8: 'Structural Details', A501: 'WALL SECTIONS' });
+  });
+});

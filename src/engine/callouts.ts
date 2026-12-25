@@ -1,4 +1,4 @@
-import { DETAIL_ID, hasScale, inside, relative, sameDirection, union } from './details';
+import { DETAIL_ID, idKey, inside, relative, sameDirection, union } from './details';
 import { boxesFor, lineAt, readPassages } from './passages';
 import { SHEET_NUMBER, SHEET_PATTERN, SheetIndex, sheetKey, shapeOf } from './sheets';
 import { sliceRun } from './text';
@@ -16,7 +16,7 @@ export interface RawCallout {
 }
 
 const NUM = SHEET_PATTERN;
-const ID = String.raw`(?:\d{1,2}[A-Z]?|[A-Z]\d{0,2})`;
+const ID = String.raw`(?:\d{1,2}[A-Z]?|[A-Z](?:-?\d{1,2})?)`;
 const AND = String.raw`\s*(?:,\s*and|,\s*or|,|&|\+|and\/or|and|or|thru|through|to|-|–)\s*`;
 const SHEET = String.raw`(?:sheets?|shts?\.?|dwgs?\.?|drawings?)`;
 const DETAIL = String.raw`(?:details?|dets?\.?|dtls?\.?|sections?|sects?\.?|elevations?|elevs?\.?)`;
@@ -33,6 +33,8 @@ const SLASHED = new RegExp(String.raw`(?<![\w/.\-])()(${ID}(?:${AND}${ID})*)\s?/
 const REVERSED = new RegExp(String.raw`(?<![\w/.\-])(${NUM})\s?/\s?(${ID})(?![\w/"'])`, 'g');
 /** "See Sheet S3", "Sheets D1 - D6", "Sheet D3 and/or Sheet D3.1". */
 const SHEETS = new RegExp(String.raw`\b${SHEET}\s+(${NUM}(?:${AND}(?:${SHEET}\s+)?${NUM})*)(?![\w/])`, 'gi');
+/** "SEE A-412", "REFERENCE P-501", "ALSO SEE M-603 AND P-602", without the word sheet. */
+const CUED = new RegExp(String.raw`\b(see|refer(?:ence)?(?:\s+to)?|ref\.?|per|on)\s+(${NUM}(?:${AND}${NUM})*)(?![\w/])`, 'gi');
 
 /** Written references inside notes. */
 export function readWritten(page: PageMarks, index: SheetIndex): RawCallout[] {
@@ -87,16 +89,31 @@ export function readWritten(page: PageMarks, index: SheetIndex): RawCallout[] {
       used.push([m.index, end]);
       out.push({ page: page.page, kind: 'text', detail: m[2]!, sheet: m[1]!, printed: lineAt(p, m.index, end), boxes: boxesFor(p, m.index, end) });
     }
+    const sheetOnly = (from: number, name: string) => {
+      const to = from + name.length;
+      // A sheet that names itself is not a reference to anywhere.
+      if (!free(from, to) || sheetKey(name) === own) return;
+      used.push([from, to]);
+      out.push({ page: page.page, kind: 'sheet', detail: null, sheet: name, printed: lineAt(p, from, to), boxes: boxesFor(p, from, to) });
+    };
+    const numbers = new RegExp(String.raw`(?<![A-Z\d.])${NUM}(?![\w])`, 'gi');
     for (const m of p.text.matchAll(SHEETS)) {
       const listAt = m.index + m[0].length - m[1]!.length;
-      for (const s of m[1]!.matchAll(new RegExp(String.raw`(?<![A-Z\d.])${NUM}(?![\w])`, 'gi'))) {
+      for (const s of m[1]!.matchAll(numbers)) {
         const from = listAt + s.index;
-        const to = from + s[0].length;
-        if (!free(from, to) || !index.looksLikeSheet(s[0])) continue;
-        // A sheet that names itself is not a reference to anywhere.
-        if (sheetKey(s[0]) === own) continue;
-        used.push([from, to]);
-        out.push({ page: page.page, kind: 'sheet', detail: null, sheet: s[0], printed: lineAt(p, from, to), boxes: boxesFor(p, from, to) });
+        // "Sheet S4-ex" for the sheet numbered S4ex.
+        const more = /^-?[A-Za-z]{1,3}(?!\w)/.exec(p.text.slice(from + s[0].length))?.[0] ?? '';
+        const name = more && index.has(s[0] + more) ? s[0] + more : s[0];
+        if (index.looksLikeSheet(name)) sheetOnly(from, name);
+      }
+    }
+    for (const m of p.text.matchAll(CUED)) {
+      const listAt = m.index + m[0].length - m[2]!.length;
+      // "Per D1" and "on S1" can mean many things, so those need a number that only a sheet would have.
+      const loose = /^(?:per|on)$/i.test(m[1]!);
+      for (const s of m[2]!.matchAll(numbers)) {
+        const plain = /^[A-Z]{1,2}-?\d{3,4}[A-Z]?$/.test(s[0]);
+        if (index.has(s[0]) ? !loose || plain : !loose && plain && /-/.test(s[0]) && index.looksLikeSheet(s[0])) sheetOnly(listAt + s.index, s[0]);
       }
     }
   }
@@ -132,31 +149,34 @@ export function readBubbles(page: PageMarks, index: SheetIndex, titles: DetailTi
     const cells = runs.flatMap((r) => sheetCells(r, index));
     if (cells.length === 0) continue;
     const first = cells[0]!;
-    if (runs.length === 1 && cells.length === 1) {
-      const pointers = outside(c, first, page.runs);
+    const middle = relative(first, c);
+    const row = cells
+      .filter((x) => sameDirection(first, x) && Math.abs(relative(first, x).up) < first.size * 0.6)
+      .sort((a, b) => relative(first, a).along - relative(first, b).along);
+    // The detail's number is in the upper half, on the middle line. Anything else in there is a tag printed over it.
+    const top = runs
+      .filter((r) => {
+        if (!DETAIL_ID.test(r.str) || row.includes(r) || !sameDirection(first, r)) return false;
+        const { along, up } = relative(first, r);
+        return up > first.size * 0.6 && up - middle.up > c.r * 0.1 && Math.abs(along - middle.along) < c.r * 0.4;
+      })
+      .sort((a, b) => Math.abs(relative(first, a).along - middle.along) - Math.abs(relative(first, b).along - middle.along))[0];
+    if (!top) {
+      const pointers = row.length === 1 ? outside(c, first, page.runs) : [];
       if (pointers.length > 0) seen.push(c);
       for (const id of pointers) {
         out.push({ page: page.page, kind: 'bubble', detail: id.str, sheet: first.str, printed: `${id.str} / ${first.str}`, boxes: [id.box] });
       }
       continue;
     }
-    const row = cells
-      .filter((x, i) => !cells.slice(i + 1).some((y) => Math.abs(relative(x, y).along) < x.len * 0.4 && Math.abs(relative(x, y).up) < x.size * 0.5))
-      .filter((x) => sameDirection(first, x) && Math.abs(relative(first, x).up) < first.size * 0.6)
-      .sort((a, b) => relative(first, a).along - relative(first, b).along);
-    // When two are printed in the same place the later one covers the earlier, so it is the one to read.
-    const top = runs
-      .filter((r) => DETAIL_ID.test(r.str) && sameDirection(first, r) && relative(first, r).up > first.size * 0.6)
-      .reduce<TextRun | undefined>((best, r) => (!best || r.size >= best.size * 0.98 ? r : best), undefined);
-    if (!top) continue;
     seen.push(c);
     const target = row[row.length - 1]!;
     const isOwn = own !== undefined && sheetKey(target.str) === own;
-    const title = titles.find((t) => t.id === top.str && touches(t.box, top.box));
+    const title = titles.find((t) => idKey(t.id) === idKey(top.str) && touches(t.box, top.box));
     // A marker beside a drawing's name is that drawing's title when it names its own sheet.
     if (title && isOwn) continue;
-    // With a scale under the name it is a title too, and the sheet it names is where the detail is called from.
-    if (title && hasScale(page, title.nameBox, top.size)) {
+    // When it names another sheet, that is where the detail is called from, so it is a link back.
+    if (title) {
       out.push({ page: page.page, kind: 'sheet', detail: null, sheet: target.str, printed: `${top.str} ${title.name}, called from ${target.str}`, boxes: [target.box] });
       continue;
     }
