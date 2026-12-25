@@ -173,6 +173,10 @@ describe('trust', () => {
   it('does not count the small pages of a report around the set as unread drawings', () => {
     expect(buildGraph([page(1, [run('Foreword', 100, 100)], [], 612, 792), sheet(2, 'A-101'), sheet(3, 'A-102')]).unread).toBe(0);
   });
+  it('looks for the sheet number at the edge, not at a large number in the middle that also changes', () => {
+    const pages = ['A-101', 'A-102', 'A-103'].map((n, i) => page(i + 1, [run('PROVIDE BLOCKING', 900, 60), run(`B-20${i + 1}`, 560, 400, 40), run(n, 1120, 740, 26)]));
+    expect(readSheets(pages).map((s) => s.number)).toEqual(['A-101', 'A-102', 'A-103']);
+  });
   it('reads an odd number in the title block, such as 01 or S4ex', () => {
     const odd = page(3, [run('PROVIDE BLOCKING', 900, 60), run('S4ex', 1120, 740, 26)]);
     expect(readSheets([sheet(1, 'S1'), sheet(2, 'S3'), odd]).map((s) => s.number)).toEqual(['S1', 'S3', 'S4ex']);

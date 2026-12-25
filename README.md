@@ -63,7 +63,7 @@ The sheets, the references and the addresses of the tender sets are in [`eval/ro
 ```bash
 npm install
 npm run dev                          # the page
-npm test                             # 86 tests, two of them read the real drawing sets
+npm test                             # 87 tests, two of them read the real drawing sets
 npm run read -- path/to/set.pdf      # the same reader on the command line
 npm run gaps -- path/to/set.pdf      # markers it saw and did not understand
 npm run build
