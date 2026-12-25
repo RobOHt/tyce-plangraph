@@ -142,27 +142,30 @@ export function readBubbles(page: PageMarks, index: SheetIndex, titles: DetailTi
   const out: RawCallout[] = [];
   const seen: { cx: number; cy: number }[] = [];
 
-  for (const c of page.circles) {
-    if (c.r < 6 || c.r > 48 || seen.some((s) => Math.hypot(s.cx - c.cx, s.cy - c.cy) < 3)) continue;
+  for (const c of [...page.circles].sort((a, b) => a.r - b.r)) {
+    // A circle around a marker that was already read, such as the space a wheelchair turns in, is not one itself.
+    if (c.corners === 3 || c.r < 6 || c.r > 48 || seen.some((s) => Math.hypot(s.cx - c.cx, s.cy - c.cy) < c.r)) continue;
     const runs = inside(c, page.runs);
     if (runs.length < 1 || runs.length > 6) continue;
     const cells = runs.flatMap((r) => sheetCells(r, index));
     if (cells.length === 0) continue;
-    const first = cells[0]!;
+    // "D1" over "A3" can be two sheet numbers by the look of them. The sheet is the one below.
+    const first = cells.reduce((a, b) => (sameDirection(a, b) && relative(a, b).up < -a.size * 0.3 ? b : a));
     const middle = relative(first, c);
     const row = cells
       .filter((x) => sameDirection(first, x) && Math.abs(relative(first, x).up) < first.size * 0.6)
       .sort((a, b) => relative(first, a).along - relative(first, b).along);
+    const around = row.length !== 1 ? [] : c.corners ? besideSquare(c, first, page.runs) : [];
     // The detail's number is in the upper half, on the middle line. Anything else in there is a tag printed over it.
-    const top = runs
+    const top = turned(c, first, runs, index) ?? runs
       .filter((r) => {
         if (!DETAIL_ID.test(r.str) || row.includes(r) || !sameDirection(first, r)) return false;
         const { along, up } = relative(first, r);
         return up > first.size * 0.6 && up - middle.up > c.r * 0.1 && Math.abs(along - middle.along) < c.r * 0.4;
       })
       .sort((a, b) => Math.abs(relative(first, a).along - middle.along) - Math.abs(relative(first, b).along - middle.along))[0];
-    if (!top) {
-      const pointers = row.length === 1 ? outside(c, first, page.runs) : [];
+    if (!top || around.length > 0) {
+      const pointers = c.corners || row.length !== 1 ? around : outside(c, first, page.runs);
       if (pointers.length > 0) seen.push(c);
       for (const id of pointers) {
         out.push({ page: page.page, kind: 'bubble', detail: id.str, sheet: first.str, printed: `${id.str} / ${first.str}`, boxes: [id.box] });
@@ -192,6 +195,14 @@ export function readBubbles(page: PageMarks, index: SheetIndex, titles: DetailTi
   return out;
 }
 
+/** A marker that is turned past the vertical keeps its letters readable, so the detail ends up under the sheet. */
+function turned(c: Circle, sheet: TextRun, runs: TextRun[], index: SheetIndex): TextRun | undefined {
+  const other = runs.find((r) => r !== sheet);
+  if (runs.length !== 2 || c.corners || !other || !DETAIL_ID.test(other.str) || !sameDirection(sheet, other) || !index.has(sheet.str)) return undefined;
+  const middle = relative(sheet, c), { along, up } = relative(sheet, other);
+  return middle.up < 0 && up < middle.up - c.r * 0.1 && Math.abs(along - middle.along) < c.r * 0.4 ? other : undefined;
+}
+
 /** Elevation marks print the sheet inside the circle and a detail number at each pointer around it. */
 function outside(c: Circle, sheet: TextRun, runs: TextRun[]): TextRun[] {
   return runs.filter((r) => {
@@ -204,6 +215,17 @@ function outside(c: Circle, sheet: TextRun, runs: TextRun[]): TextRun[] {
     // The number sits at the tip of a solid pointer. A wall or room tag nearby has none.
     const at = Math.atan2(r.cy - c.cy, r.cx - c.cx);
     return (c.pointers ?? []).some((p) => Math.abs(Math.atan2(Math.sin(p - at), Math.cos(p - at))) < 0.6);
+  });
+}
+
+/** Other offices print the sheet in a square, with a number in a triangle on each side that is drawn. */
+function besideSquare(c: Circle, sheet: TextRun, runs: TextRun[]): TextRun[] {
+  if (Math.hypot(sheet.cx - c.cx, sheet.cy - c.cy) > c.r * 0.35) return [];
+  return runs.filter((r) => {
+    if (!DETAIL_ID.test(r.str) || !sameDirection(sheet, r) || Math.abs(r.size - sheet.size) > sheet.size * 0.3) return false;
+    const dx = r.cx - c.cx, dy = r.cy - c.cy, far = Math.hypot(dx, dy) / c.r;
+    const quarter = (Math.atan2(dy, dx) - c.facing!) / (Math.PI / 2);
+    return far > 0.85 && far < 1.5 && Math.abs(quarter - Math.round(quarter)) < 0.17;
   });
 }
 

@@ -38,11 +38,22 @@ describe('circles', () => {
     expect(await circles([path(ring(100, 80, 14, 0, 0.5))])).toHaveLength(0);
     expect(await circles([path(ring(100, 80, 30, 0, 0.25))])).toHaveLength(0);
   });
-  it('marks a square as one and leaves out a zigzag', async () => {
-    const [c, ...more] = await circles([path([[0, 0], [30, 0], [30, 30], [0, 30], [0, 0]]), path([[0, 0], [5, 9], [10, 0], [15, 9], [20, 0], [25, 9]])]);
-    expect(c!.square).toBe(true);
+  it('tells a square from a circle, and leaves out other boxes and zigzags', async () => {
+    const [c, ...more] = await circles([path([[0, 0], [30, 0], [30, 30], [0, 30], [0, 0]]), path([[100, 0], [140, 0], [140, 30], [100, 30], [100, 0]]), path([[0, 0], [5, 9], [10, 0], [15, 9], [20, 0], [25, 9]])]);
     expect(more).toEqual([]);
-    expect((await circles([path(ring(100, 80, 14, 0, 1, 12))]))[0]!.square).toBeUndefined();
+    expect(c!.corners).toBe(4);
+    expect(c!.r).toBeCloseTo(21.2, 1);
+    expect(Math.abs(Math.sin(2 * c!.facing!))).toBeLessThan(0.01);
+    const [turned] = await circles([path([[0, 0], [28, 11], [17, 39], [-11, 28], [0, 0]])]);
+    expect(Math.abs(Math.sin(2 * (turned!.facing! - Math.atan2(11, 28))))).toBeLessThan(0.02);
+    expect((await circles([path(ring(100, 80, 14, 0, 1, 12))]))[0]!.corners).toBeUndefined();
+  });
+  it('finds a triangle drawn as three strokes, whichever way each one runs', async () => {
+    const a: [number, number] = [0, 35], b: [number, number] = [18, 0], c: [number, number] = [36, 35];
+    for (const strokes of [[[a, b], [b, c], [c, a]], [[b, a], [b, c], [a, c]]] as [number, number][][][]) {
+      const got = await circles(strokes.map((s) => path(s)));
+      expect(got.map((q) => q.corners)).toEqual([3]);
+    }
   });
   it('puts it in the right place inside a group that is moved and scaled', async () => {
     const [c] = await circles([[OPS.save, []], [OPS.transform, [2, 0, 0, 2, 50, 10]], [OPS.paintFormXObjectBegin, [[1, 0, 0, 1, 5, 5]]], path(ring(20, 20, 7)), [OPS.paintFormXObjectEnd, []], [OPS.restore, []], path(ring(300, 300, 9))]);

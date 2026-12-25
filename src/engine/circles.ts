@@ -32,8 +32,6 @@ interface Arc {
   r: number;
   /** Which of 24 slices of the circle this piece covers. */
   slices: number;
-  /** The same with long steps counted too, which is how the corners of a square go round. */
-  corners: number;
 }
 
 /** Fits a circle to points that should lie on one, and returns null when they do not. */
@@ -62,7 +60,7 @@ function fit(points: number[]): { cx: number; cy: number; r: number } | null {
 }
 
 /**
- * Finds the circles drawn on a sheet. CAD programs draw one as four curves, as many short lines, or
+ * Finds the circles, squares and triangles drawn on a sheet. CAD programs draw a circle as four curves, as many short lines, or
  * as separate pieces, so every piece that fits a circle is kept and pieces are added up afterwards.
  */
 export async function readShapes(page: PDFPageProxy, codes: OpCodes, minR = 5, maxR = 60): Promise<{ circles: Circle[]; paths: number }> {
@@ -76,8 +74,10 @@ export async function readShapes(page: PDFPageProxy, codes: OpCodes, minR = 5, m
   const solids: { x: number; y: number }[] = [];
   const solid = new Set([codes.fill, codes.eoFill, codes.fillStroke, codes.eoFillStroke]);
   let paths = 0;
+  const boxes: Circle[] = [];
   const endChain = () => {
     if (chain.length >= 10) arcsAlong(chain, arcs, minR, maxR);
+    box(chain, boxes, minR, maxR);
     chain = [];
   };
 
@@ -105,9 +105,14 @@ export async function readShapes(page: PDFPageProxy, codes: OpCodes, minR = 5, m
         const ax = m[0] * data[1]! + m[2] * data[2]! + m[4], ay = m[1] * data[1]! + m[3] * data[2]! + m[5];
         const bx = m[0] * data[4]! + m[2] * data[5]! + m[4], by = m[1] * data[4]! + m[3] * data[5]! + m[5];
         const len = Math.hypot(bx - ax, by - ay);
-        if (len < 0.3 || len > maxR * 0.6) { endChain(); continue; }
+        if (len < 0.3 || len > maxR * 1.5) { endChain(); continue; }
         const n = chain.length;
         const near = (x: number, y: number) => n > 0 && Math.hypot(chain[n - 2]! - x, chain[n - 1]! - y) < 0.3;
+        // The first stroke may have been drawn away from the second.
+        if (n === 4 && !near(ax, ay) && !near(bx, by)) {
+          const back = [chain[2]!, chain[3]!, chain[0]!, chain[1]!];
+          if (Math.min(Math.hypot(back[2]! - ax, back[3]! - ay), Math.hypot(back[2]! - bx, back[3]! - by)) < 0.3) chain = back;
+        }
         if (near(ax, ay)) chain.push(bx, by);
         else if (near(bx, by)) chain.push(ax, ay);
         else { endChain(); chain.push(ax, ay, bx, by); }
@@ -119,11 +124,11 @@ export async function readShapes(page: PDFPageProxy, codes: OpCodes, minR = 5, m
         const span = Math.max(mm[2]! - mm[0]!, mm[3]! - mm[1]!) * k;
         if (span > maxR * 2.1 || span < 1.5) continue;
       }
-      collect(data, m, arcs, minR, maxR);
+      collect(data, m, arcs, boxes, minR, maxR);
     }
   }
   endChain();
-  const circles = join(arcs).map((c) => {
+  const circles = [...join(arcs), ...boxes].map((c) => {
     const pointers = solids
       .filter((p) => { const d = Math.hypot(p.x - c.cx, p.y - c.cy); return d > c.r * 0.8 && d < c.r * 1.5; })
       .map((p) => Math.atan2(p.y - c.cy, p.x - c.cx));
@@ -146,19 +151,42 @@ function arcsAlong(pts: number[], arcs: Arc[], minR: number, maxR: number): void
       c = next;
       end++;
     }
-    arcs.push({ ...c, ...cover(pts.slice(i * 2, end * 2), c) });
+    arcs.push({ ...c, slices: cover(pts.slice(i * 2, end * 2), c) });
     i = end - 1;
   }
 }
 
-function collect(data: ArrayLike<number>, m: Matrix, arcs: Arc[], minR: number, maxR: number): void {
+/** Keeps a closed line that is a square or a triangle with equal sides. Some offices use those as markers. */
+function box(pts: number[], boxes: Circle[], minR: number, maxR: number): void {
+  const n = pts.length / 2 - 1;
+  if ((n !== 3 && n !== 4) || Math.hypot(pts[0]! - pts[n * 2]!, pts[1]! - pts[n * 2 + 1]!) > 0.5) return;
+  let cx = 0, cy = 0;
+  for (let i = 0; i < n; i++) { cx += pts[i * 2]! / n; cy += pts[i * 2 + 1]! / n; }
+  const far: number[] = [], side: number[] = [];
+  for (let i = 0; i < n; i++) {
+    far.push(Math.hypot(pts[i * 2]! - cx, pts[i * 2 + 1]! - cy));
+    side.push(Math.hypot(pts[i * 2 + 2]! - pts[i * 2]!, pts[i * 2 + 3]! - pts[i * 2 + 1]!));
+  }
+  const r = far.reduce((a, b) => a + b) / n;
+  // A triangle need not be exact, but a door tag or a table cell that is a little wider than high is not a square.
+  const loose = n === 3 ? 0.2 : 0.06;
+  const even = (v: number[]) => { const mean = v.reduce((a, b) => a + b) / n; return v.every((x) => Math.abs(x - mean) < mean * loose); };
+  if (r < minR || r > maxR || !even(far) || !even(side)) return;
+  if (boxes.some((q) => q.corners === n && Math.hypot(q.cx - cx, q.cy - cy) < 1.2 && Math.abs(q.r - r) < 1.2)) return;
+  boxes.push({ cx, cy, r, corners: n, facing: Math.atan2((pts[1]! + pts[3]!) / 2 - cy, (pts[0]! + pts[2]!) / 2 - cx) });
+}
+
+function collect(data: ArrayLike<number>, m: Matrix, arcs: Arc[], boxes: Circle[], minR: number, maxR: number): void {
   let pts: number[] = [];
   let x = 0, y = 0;
   const put = (px: number, py: number) => pts.push(m[0] * px + m[2] * py + m[4], m[1] * px + m[3] * py + m[5]);
   const flush = () => {
+    // Closing a line back to its start is not always written out.
+    if ((pts.length === 6 || pts.length === 8) && Math.hypot(pts[0]! - pts[pts.length - 2]!, pts[1]! - pts[pts.length - 1]!) > 0.5) pts.push(pts[0]!, pts[1]!);
+    box(pts, boxes, minR, maxR);
     if (pts.length >= 10) {
       const c = fit(pts);
-      if (c && c.r >= minR && c.r <= maxR) arcs.push({ ...c, ...cover(pts, c) });
+      if (c && c.r >= minR && c.r <= maxR) arcs.push({ ...c, slices: cover(pts, c) });
     }
     pts = [];
   };
@@ -192,22 +220,22 @@ function collect(data: ArrayLike<number>, m: Matrix, arcs: Arc[], minR: number, 
 
 const SLICES = 24;
 
-/** The slices a line passes through. The corners of a square lie on a circle too, so long steps are kept apart. */
-function cover(pts: number[], c: { cx: number; cy: number }): Pick<Arc, 'slices' | 'corners'> {
-  let slices = 0, corners = 0;
+/** The slices a line passes through. The corners of a box lie on a circle too, so long steps do not count. */
+function cover(pts: number[], c: { cx: number; cy: number }): number {
+  let bits = 0;
   const turn = (px: number, py: number) => (Math.atan2(py - c.cy, px - c.cx) / (2 * Math.PI) + 1) % 1;
   for (let i = 0; i + 3 < pts.length; i += 2) {
     const from = turn(pts[i]!, pts[i + 1]!), to = turn(pts[i + 2]!, pts[i + 3]!);
-    const apart = Math.abs(from - to), long = Math.min(apart, 1 - apart) > 0.13;
+    const apart = Math.abs(from - to);
+    if (Math.min(apart, 1 - apart) > 0.13) continue;
     const a = Math.floor(from * SLICES), b = Math.floor(to * SLICES);
     const step = (b - a + SLICES) % SLICES <= SLICES / 2 ? 1 : -1;
     for (let s = a, n = 0; n <= SLICES / 2; s = (s + step + SLICES) % SLICES, n++) {
-      corners |= 1 << s;
-      if (!long) slices |= 1 << s;
+      bits |= 1 << s;
       if (s === b) break;
     }
   }
-  return { slices, corners };
+  return bits;
 }
 
 /** Adds up pieces that share a centre and radius. Two thirds of the way round counts as a circle. */
@@ -220,10 +248,8 @@ function join(arcs: Arc[]): Circle[] {
     for (let dx = -1; dx <= 1 && !hit; dx++)
       for (let dy = -1; dy <= 1 && !hit; dy++)
         hit = grid.get(`${gx + dx},${gy + dy}`)?.find((g) => Math.hypot(g.cx - a.cx, g.cy - a.cy) < 1.2 && Math.abs(g.r - a.r) < 1.2);
-    if (hit) {
-      hit.slices |= a.slices;
-      hit.corners |= a.corners;
-    } else {
+    if (hit) hit.slices |= a.slices;
+    else {
       const g = { ...a };
       groups.push(g);
       const key = `${gx},${gy}`;
@@ -231,6 +257,5 @@ function join(arcs: Arc[]): Circle[] {
     }
   }
   const bitCount = (n: number) => { let c = 0; while (n) { n &= n - 1; c++; } return c; };
-  const round = (bits: number) => bitCount(bits) >= 16;
-  return groups.filter((g) => round(g.corners)).map(({ cx, cy, r, slices }) => (round(slices) ? { cx, cy, r } : { cx, cy, r, square: true }));
+  return groups.filter((g) => bitCount(g.slices) >= 16).map(({ cx, cy, r }) => ({ cx, cy, r }));
 }

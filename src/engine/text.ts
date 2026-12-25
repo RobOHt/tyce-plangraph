@@ -163,8 +163,12 @@ export function joinRuns(runs: TextRun[]): TextRun[] {
   return out.sort((a, b) => a.order - b.order).map((o) => o.run);
 }
 
-/** A letter or number with a later one printed right on top of it was replaced by the later one. */
+/**
+ * A letter or number with a later one printed right on top of it was replaced by the later one. A bare dash replaces
+ * nothing: programs leave dashes behind in markers that were filled in, sometimes several.
+ */
 export function withoutCovered(runs: TextRun[]): TextRun[] {
+  const dash = (r: TextRun) => /^-+$/.test(r.str);
   const short = runs.map((r, i) => ({ r, i })).filter(({ r }) => r.str.length <= 7 && !/\s/.test(r.str));
   const at = new Map<string, { r: TextRun; i: number }[]>();
   const cell = (v: number) => Math.floor(v / 12);
@@ -177,7 +181,9 @@ export function withoutCovered(runs: TextRun[]): TextRun[] {
     for (let dx = -1; dx <= 1; dx++) {
       for (let dy = -1; dy <= 1; dy++) {
         for (const o of at.get(`${cell(r.cx) + dx},${cell(r.cy) + dy}`) ?? []) {
-          if (o.i > i && Math.abs(o.r.size - r.size) < r.size * 0.2 && Math.abs(o.r.cx - r.cx) < Math.min(o.r.len, r.len) * 0.6 && Math.abs(o.r.cy - r.cy) < r.size * 0.4 && Math.abs(o.r.angle - r.angle) < 0.1) covered.add(i);
+          if (o.i === i || Math.abs(o.r.size - r.size) > r.size * 0.2 || Math.abs(o.r.cy - r.cy) > r.size * 0.4 || Math.abs(o.r.angle - r.angle) > 0.1) continue;
+          if (Math.abs(o.r.cx - r.cx) > (dash(r) || dash(o.r) ? Math.max(o.r.len, r.len) * 0.4 : Math.min(o.r.len, r.len) * 0.6)) continue;
+          if (dash(r) === dash(o.r) ? o.i > i : dash(r)) covered.add(i);
         }
       }
     }

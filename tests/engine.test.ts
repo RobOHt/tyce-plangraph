@@ -189,6 +189,31 @@ describe('titles beside markers', () => {
     const n = title('N', 'MAIN STREET', 100, 400);
     expect(buildGraph([sheet(1, 'A-101', n.runs, n.circles)]).titles).toEqual([]);
   });
+  it('knows drawing A1 on sheet A1 by the circle that holds the number twice', () => {
+    const b = bubble('A1', ['A1'], 100, 400, 16);
+    const mark = bubble('A1', ['A1'], 300, 300, 16);
+    const g = buildGraph([sheet(1, 'A2', mark.runs, mark.circles), sheet(2, 'A1', [...b.runs, run('ROOF PLAN', 120, 400, 10)], b.circles)]);
+    expect(g.titles.map((t) => `${t.id} ${t.name}`)).toEqual(['A1 ROOF PLAN']);
+    expect(on(g)).toEqual(['A1/A1 found']);
+  });
+  it('leaves out the key to the symbols, a tight column of numbers with names', () => {
+    const items = ['SINK', 'MIRROR', 'HAND DRYER', 'BENCH'].map((name, i) => title(String(i + 1), name, 100, 300 + i * 24));
+    const g = buildGraph([sheet(1, 'A-101', items.flatMap((t) => t.runs), items.flatMap((t) => t.circles))]);
+    expect(g.titles).toEqual([]);
+  });
+  it('does not give the number of one room the name of the next', () => {
+    const g = buildGraph([sheet(1, 'A-101', [run('10', 200, 218, 10), run('SHOWER', 230, 204, 10)])]);
+    expect(g.titles).toEqual([]);
+  });
+  it('takes a number in a triangle for a title only when the name is as large as the others', () => {
+    const scaled = Array.from({ length: 11 }, (_, i) => { const t = title(String(i + 1), 'WALL SECTION', 60 + (i % 4) * 200, 200 + Math.floor(i / 4) * 150); return { runs: [...t.runs, run('1:50', t.runs[1]!.box.x, t.runs[1]!.cy + 14, 7)], circles: t.circles }; });
+    const triangle = (id: string, name: string, x: number, size: number) => ({ runs: [centred(id, x, 700, size), run(name, x + 16, 700, size)], circles: [{ cx: x, cy: 697, r: 14, corners: 3 as const, facing: 0 }] });
+    const big = triangle('1A', 'BATH ELEVATION', 100, 10), small = triangle('2', 'REVISED WALL', 500, 9.5 * 0.9);
+    const all = [...scaled, big, small];
+    const g = buildGraph([sheet(1, 'A-101', all.flatMap((t) => t.runs), all.flatMap((t) => t.circles))]);
+    expect(g.titles.map((t) => t.id)).toContain('1A');
+    expect(g.titles.map((t) => t.name)).not.toContain('REVISED WALL');
+  });
   it('takes the sheet number from its titles when the title block cannot be read', () => {
     const t = (n: string, id: string, x: number) => { const b = bubble(id, [n], x, 300); return { runs: [...b.runs, run('WALL SECTION', x + 18, 300, 10), run('1:50', x + 18, 312, 7)], circles: b.circles }; };
     const full = (n: string, page: number) => { const a = t(n, '1', 100), b = t(n, '2', 500); return sheet(page, n, [...a.runs, ...b.runs], [...a.circles, ...b.circles]); };
@@ -210,6 +235,33 @@ describe('markers', () => {
   it('treats A-1 and A1 as the same detail', () => {
     const t = title('A-1', 'LIGHTING PLAN', 100, 400);
     expect(on(buildGraph([sheet(1, 'E-101', [run('SEE A1/E-102', 50, 100)]), sheet(2, 'E-102', t.runs, t.circles)]))).toEqual(['A1/E102 found']);
+  });
+  it('takes the lower number for the sheet when both look like one, in whatever order they were drawn', () => {
+    const t = title('D1', 'WALL SECTION', 100, 400), b = bubble('D1', ['A3'], 200, 200);
+    for (const runs of [b.runs, [...b.runs].reverse()]) {
+      expect(on(buildGraph([sheet(1, 'A1', runs, b.circles), sheet(2, 'A3', t.runs, t.circles), sheet(3, 'D2')]))).toEqual(['D1/A3 found']);
+    }
+  });
+  it('does not take a larger circle around an elevation mark for a marker', () => {
+    const marks = [centred('S-501', 210, 206, 7), centred('1', 210, 181, 8), centred('D5', 210, 235, 8)];
+    const mark = { cx: 210, cy: 203, r: 14, pointers: [-Math.PI / 2] };
+    expect(on(setWith(marks, [{ cx: 212, cy: 206, r: 40 }, mark]))).toEqual(['1/S501 found']);
+  });
+  it('reads the numbers on the sides of a square, straight or turned', () => {
+    const at = (id: string, a: number) => centred(id, 210 + 25 * Math.cos(a), 206 + 25 * Math.sin(a), 8);
+    for (const turn of [0, 0.4]) {
+      const marks = [centred('S-501', 210, 206, 8), at('1', turn), at('2', turn - Math.PI / 2), run('9', 236, 236, 8)];
+      expect(new Set(on(setWith(marks, [{ cx: 210, cy: 203, r: 25, corners: 4, facing: turn }])))).toEqual(new Set(['1/S501 found', '2/S501 found']));
+    }
+  });
+  it('reads a marker that is turned past the vertical, with the detail under the sheet', () => {
+    const at = (str: string, dx: number, dy: number) => { const r = run(str, 0, 0, 8, 1); return { ...r, cx: 210 + dx, cy: 200 + dy, box: { x: 210 + dx - 8, y: 200 + dy - 8, w: 16, h: 16 } }; };
+    expect(on(setWith([at('S-501', 6, -4), at('2', -6, 4)], [{ cx: 210, cy: 200, r: 16 }]))).toEqual(['2/S501 found']);
+  });
+  it('looks past the dashes that a program leaves in a marker', () => {
+    const b = bubble('2', ['S-501'], 200, 200);
+    const dashes = [centred('-', 200, 198, 9), centred('-', 200, 209, 7)];
+    expect(on(setWith([...b.runs, ...dashes, ...dashes, ...dashes, ...dashes], b.circles))).toEqual(['2/S501 found']);
   });
   it('reads detail over sheet inside a circle', () => {
     const b = bubble('2', ['S-501'], 200, 200);

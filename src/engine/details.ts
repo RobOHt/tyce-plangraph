@@ -79,6 +79,8 @@ interface Claim {
   mark: TextRun;
   /** The number is in a circle, or has the sheet's own number under it. */
   ring: boolean;
+  /** The number is in a triangle. Some offices do that for elevations, and all of them do it for revisions. */
+  triangle: boolean;
   lines: TextRun[];
   gap: number;
   /** True when the name is printed to the left of the marker. */
@@ -100,9 +102,14 @@ function claimsOn(page: PageMarks, setBody: number, own: string | undefined, isS
   const claims: Claim[] = [];
   for (const m of page.runs) {
     if (!DETAIL_ID.test(m.str) || m.size < body * 0.8) continue;
-    // The sheet's own number in the title block has the sheet's name beside it. "N" beside a street name is a north arrow.
-    if (key(m.str) === own || m.str === 'N') continue;
-    const ring = page.circles.find((c) => !c.square && Math.hypot(m.cx - c.cx, m.cy - c.cy) < c.r * 0.75 && c.r > m.size * 0.55 && c.r < m.size * 3.2);
+    // "N" beside a street name is a north arrow.
+    if (m.str === 'N') continue;
+    const around = (c: Circle) => Math.hypot(m.cx - c.cx, m.cy - c.cy) < c.r * 0.75 && c.r > m.size * 0.55 && c.r < m.size * 3.2;
+    const ring = page.circles.find((c) => !c.corners && around(c));
+    const triangle = !ring && page.circles.some((c) => c.corners === 3 && around(c));
+    // The sheet's own number in the title block has the sheet's name beside it. Only when a circle holds it twice
+    // is it a drawing, such as drawing A1 on sheet A1.
+    if (key(m.str) === own && !(ring && inside(ring, page.runs).some((r) => r !== m && key(r.str) === own && relative(m, r).up < 0))) continue;
     // Some sets print the marker as a box: the detail's number, and the sheet's own number right under it.
     const boxed = !ring && own !== undefined && page.runs.some((r) => {
       if (key(r.str) !== own || !sameDirection(m, r)) return false;
@@ -122,17 +129,28 @@ function claimsOn(page: PageMarks, setBody: number, own: string | undefined, isS
       if (!marked && m.size < n.size * 0.85) continue;
       const { along, up } = relative(m, n);
       const reach = Math.max(m.size, n.size, ring ? ring.r : 0);
-      // The first line of a name that takes two lines sits a little higher.
-      if (Math.abs(up) > reach * 1.9) continue;
+      // The first line of a name that takes two lines sits a little higher. A bare number stands level with its name,
+      // or the number of one room would take the name of the next.
+      if (Math.abs(up) > reach * (marked ? 1.9 : 1)) continue;
       const gap = Math.abs(along) - n.len / 2 - Math.max(m.len / 2, ring?.r ?? 0);
       if (gap < -0.3 * reach || gap > reach * 4) continue;
       const lines = wholeName(n, page.runs);
       const scaled = hasScale(page, lines.map((l) => l.box).reduce(union), n.size);
       if (elsewhere && !scaled) continue;
-      claims.push({ page: page.page, mark: m, ring: marked, lines, gap: gap / reach, before: along < 0, scaled, size: n.size });
+      claims.push({ page: page.page, mark: m, ring: marked, triangle, lines, gap: gap / reach, before: along < 0, scaled, size: n.size });
     }
   }
   return claims;
+}
+
+/** Numbers in a tight column, each with a name beside it, are the key to the symbols on the sheet. */
+function inLegend(c: Claim, all: Claim[]): boolean {
+  if (c.scaled) return false;
+  const steps = all
+    .filter((o) => o !== c && o.page === c.page && !o.scaled && sameDirection(o.mark, c.mark) && Math.abs(relative(c.mark, o.mark).along) < c.size)
+    .map((o) => Math.abs(relative(c.mark, o.mark).up) / c.size)
+    .sort((a, b) => a - b);
+  return steps.length >= 2 && steps[0]! < 3.5 && steps[1]! < 7;
 }
 
 /** Reads the titles of a whole set, so that the habits of the set can settle the doubtful ones. */
@@ -157,9 +175,11 @@ export function readTitles(pages: PageMarks[], ownOf: (page: number) => string |
       kept.push(c);
     }
   }
-  // Where most titles have a scale, a number without a circle or a scale is part of a table.
-  const scaled = kept.filter((c) => c.scaled).length;
-  const sure = scaled >= 10 && scaled > kept.length * 0.5 ? kept.filter((c) => c.scaled || c.ring) : kept;
+  // Where most titles have a scale, a number without a circle or a scale is part of a table. In a triangle it can be
+  // a title when it is as large as the others.
+  const scaled = kept.filter((c) => c.scaled).map((c) => c.size);
+  const usual = median(scaled);
+  const sure = (scaled.length >= 10 && scaled.length > kept.length * 0.5 ? kept.filter((c) => c.scaled || c.ring || (c.triangle && c.size > usual * 0.9 && c.mark.size > usual * 0.9)) : kept).filter((c) => !inLegend(c, kept));
   return sure
     .filter((c) => c.scaled || !sure.some((o) => o !== c && o.page === c.page && idKey(o.mark.str) === idKey(c.mark.str) && best(o, c) < 0))
     .map((c) => {

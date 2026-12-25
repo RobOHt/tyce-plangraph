@@ -27,8 +27,9 @@ export interface Circle {
   r: number;
   /** Directions, in radians, in which something solid sticks out of the circle, such as an arrowhead. */
   pointers?: number[];
-  /** Really a square, a diamond or a hexagon. Some offices draw elevation marks that way. */
-  square?: boolean;
+  /** Set for a square or a triangle, which some offices use as markers. `facing` is where one of its sides points, in radians. */
+  corners?: 3 | 4;
+  facing?: number;
 }
 
 /** Everything read from one page before any meaning is given to it. */
